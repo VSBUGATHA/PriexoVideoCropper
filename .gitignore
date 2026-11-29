@@ -1,0 +1,13 @@
+# Build & installer outputs (attach PriexoVideoCropperSetup.exe to GitHub Releases)
+build/
+dist/
+*.exe
+*.zip
+
+# IDE / OS / Temp files
+.vs/
+*.user
+*.suo
+*.priexo_tmp*
+Thumbs.db
+desktop.ini
