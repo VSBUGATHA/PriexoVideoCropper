@@ -23,7 +23,7 @@ namespace PriexoVideoCropper.Core
 
             string args = string.Format(
                 CultureInfo.InvariantCulture,
-                "-v error -show_entries format=filename,duration,size,bit_rate -show_entries stream=index,codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,pix_fmt,color_range,color_space,color_transfer,color_primaries,channels,sample_rate,nb_frames:stream_tags=DURATION,NUMBER_OF_FRAMES,BPS \"{0}\"",
+                "-v error -show_entries format=filename,duration,size,bit_rate -show_entries stream=index,codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,pix_fmt,color_range,color_space,color_transfer,color_primaries,channels,sample_rate,nb_frames:stream_disposition=attached_pic:stream_tags=DURATION,NUMBER_OF_FRAMES,BPS \"{0}\"",
                 filePath);
 
             string stdout = await RunStdoutAsync(ffmpeg.FfprobeExe, args, ct).ConfigureAwait(false);
@@ -60,7 +60,8 @@ namespace PriexoVideoCropper.Core
 
                 if (dict.TryGetValue("codec_type", out currentCodecType))
                 {
-                    if (currentCodecType == "video" && !capturedVideo)
+                    bool isAttachedPic = GetVal(dict, "DISPOSITION:attached_pic") == "1";
+                    if (currentCodecType == "video" && !capturedVideo && !isAttachedPic)
                     {
                         capturedVideo = true;
                         info.VideoCodec = GetVal(dict, "codec_name");
@@ -313,7 +314,8 @@ namespace PriexoVideoCropper.Core
 
             sb.AppendFormat(CultureInfo.InvariantCulture, "-i \"{0}\" ", opts.Source.FilePath);
             sb.Append(postInputTrim.ToString());
-            sb.Append("-map 0 ");
+            // Exclude attached cover-art thumbnails (attached_pic) so video filters only target real video streams.
+            sb.Append("-map 0:V -map 0:a? -map 0:s? ");
 
             string vf = scaled
                 ? string.Format(CultureInfo.InvariantCulture, "{0},scale={1}:{2}:flags=lanczos", opts.Crop.FfmpegFilter, targetW, targetH)
@@ -363,7 +365,7 @@ namespace PriexoVideoCropper.Core
             if (useCuda) sb.Append("-hwaccel cuda ");
 
             sb.AppendFormat(CultureInfo.InvariantCulture, "-i \"{0}\" ", opts.Source.FilePath);
-            sb.Append("-map 0 ");
+            sb.Append("-map 0:V -map 0:a? -map 0:s? ");
             if (scaled)
                 sb.AppendFormat(CultureInfo.InvariantCulture, "-vf \"scale={0}:{1}:flags=lanczos\" ", targetW, targetH);
 
@@ -402,7 +404,7 @@ namespace PriexoVideoCropper.Core
             {
                 AppendStreamCopyTrimInputArgs(sb, opts.Trim, opts.Source.DurationSeconds);
                 sb.AppendFormat(CultureInfo.InvariantCulture, "-i \"{0}\" ", opts.Source.FilePath);
-                sb.Append("-map 0 -c copy -avoid_negative_ts make_zero ");
+                sb.Append("-map 0:V -map 0:a? -map 0:s? -c copy -avoid_negative_ts make_zero ");
             }
             else
             {
@@ -417,7 +419,7 @@ namespace PriexoVideoCropper.Core
                 AppendExactTrimArgs(sb, postInputTrim, opts.Trim, opts.Source.DurationSeconds);
                 sb.AppendFormat(CultureInfo.InvariantCulture, "-i \"{0}\" ", opts.Source.FilePath);
                 sb.Append(postInputTrim.ToString());
-                sb.Append("-map 0 ");
+                sb.Append("-map 0:V -map 0:a? -map 0:s? ");
                 if (scaled)
                     sb.AppendFormat(CultureInfo.InvariantCulture, "-vf \"scale={0}:{1}:flags=lanczos\" ", targetW, targetH);
                 if (opts.TrueLossless)

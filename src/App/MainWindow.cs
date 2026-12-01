@@ -37,7 +37,6 @@ namespace PriexoVideoCropper.App
         private TextBlock _lblEngineBadge;
         private TextBox _tbSourcePath;
         private TextBlock _lblVideoInfo;
-        private Button _btnLoadPath;
         private Button _btnBrowse;
         private Button _btnSettings;
 
@@ -240,7 +239,6 @@ namespace PriexoVideoCropper.App
             fileRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             fileRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             fileRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            fileRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var lblSrc = Theme.MakeTitle("Video File:", 13);
             lblSrc.VerticalAlignment = VerticalAlignment.Center;
@@ -249,7 +247,7 @@ namespace PriexoVideoCropper.App
             fileRow.Children.Add(lblSrc);
 
             _tbSourcePath = Theme.MakeTextBox("", readOnly: false);
-            _tbSourcePath.ToolTip = "Type or paste a video file path manually and press Enter (or click Load), drag-and-drop a file, or click Browse Video.";
+            _tbSourcePath.ToolTip = "Drag and drop a video file anywhere onto the window, paste a path and press Enter, or click Browse Video.";
             _tbSourcePath.KeyDown += async (s, e) =>
             {
                 if (e.Key == Key.Enter && !_isBusy)
@@ -261,22 +259,15 @@ namespace PriexoVideoCropper.App
             Grid.SetColumn(_tbSourcePath, 1);
             fileRow.Children.Add(_tbSourcePath);
 
-            _btnLoadPath = Theme.MakeButton("Load");
-            _btnLoadPath.Margin = new Thickness(8, 0, 0, 0);
-            _btnLoadPath.ToolTip = "Load the typed or pasted video file path";
-            _btnLoadPath.Click += async (s, e) => { if (!_isBusy) await LoadVideoAsync(_tbSourcePath.Text); };
-            Grid.SetColumn(_btnLoadPath, 2);
-            fileRow.Children.Add(_btnLoadPath);
-
             _btnBrowse = Theme.MakeButton("Browse Video...", primary: true);
-            _btnBrowse.Margin = new Thickness(8, 0, 0, 0);
+            _btnBrowse.Margin = new Thickness(10, 0, 0, 0);
             _btnBrowse.Click += async (s, e) => await BrowseVideoAsync();
-            Grid.SetColumn(_btnBrowse, 3);
+            Grid.SetColumn(_btnBrowse, 2);
             fileRow.Children.Add(_btnBrowse);
 
             sourceStack.Children.Add(fileRow);
 
-            _lblVideoInfo = Theme.MakeMuted("Paste or type a video path and click Load, drag-and-drop onto the window, or click Browse Video.", 12);
+            _lblVideoInfo = Theme.MakeMuted("Drop any video (.mkv, .mp4, .mov, .avi, .webm) here or click Browse Video.", 12);
             _lblVideoInfo.Margin = new Thickness(0, 7, 0, 0);
             sourceStack.Children.Add(_lblVideoInfo);
 
@@ -2222,7 +2213,6 @@ namespace PriexoVideoCropper.App
         private void SetBusy(bool busy, string statusText)
         {
             _isBusy = busy;
-            _btnLoadPath.IsEnabled = !busy;
             _tbSourcePath.IsReadOnly = busy;
             _btnBrowse.IsEnabled = !busy;
             _rbCropAuto.IsEnabled = !busy;

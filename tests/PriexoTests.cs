@@ -27,6 +27,7 @@ namespace PriexoVideoCropper.Tests
             Run("VideoProcessor_CommandBuilders_VbrAndLossless", TestCommandBuilders);
             Run("VideoProcessor_AutoResolutionAndSmartBitrate", TestAutoResolutionAndSmartBitrate);
             Run("VideoProcessor_ParseFfprobe", TestParseFfprobe);
+            Run("VideoProcessor_AttachedPicStreamSafety", TestAttachedPicStreamSafety);
             Run("VideoProcessor_IsTempWorkingFile", TestTempWorkingFileDetection);
 
             FfmpegPaths ffmpeg = FfmpegLocator.Locate();
@@ -40,6 +41,7 @@ namespace PriexoVideoCropper.Tests
                 Console.WriteLine("Using FFmpeg: " + ffmpeg.FfmpegExe + " (" + ffmpeg.SourceLabel + ")");
                 RunAsync("Integration_LosslessAndVbrCropCompressTrim", () => TestEndToEndFfmpegAsync(ffmpeg)).GetAwaiter().GetResult();
                 RunAsync("Integration_TenBitBlackBarDetectionAndLosslessCrop", () => TestTenBitLosslessDetectionAndCropAsync(ffmpeg)).GetAwaiter().GetResult();
+                RunAsync("Integration_AttachedPicCoverArtCrop", () => TestAttachedPicCoverArtCropAsync(ffmpeg)).GetAwaiter().GetResult();
             }
 
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "\nSummary: {0} passed, {1} failed.", _passed, _failed));
@@ -553,6 +555,99 @@ bit_rate=26680997
                 string qual = await VideoProcessor.VerifyQualityAsync(ffmpeg, outPath, srcPath, crop, 0, CancellationToken.None);
                 Console.WriteLine("  10-bit Lossless Crop Quality: " + qual);
                 AssertTrue(qual != null && qual.Contains("Bit-Exact Lossless"), "10-bit crop must verify PSNR: inf / Bit-Exact Lossless");
+            }
+            finally
+            {
+                try { Directory.Delete(work, true); } catch { }
+            }
+        }
+
+        private static void TestAttachedPicStreamSafety()
+        {
+            string ffprobeSample = @"[STREAM]
+index=0
+codec_type=video
+codec_name=mjpeg
+width=1280
+height=720
+DISPOSITION:attached_pic=1
+[/STREAM]
+[STREAM]
+index=1
+codec_type=video
+codec_name=av1
+width=7680
+height=4320
+pix_fmt=yuv420p
+avg_frame_rate=60/1
+DISPOSITION:attached_pic=0
+[/STREAM]
+[FORMAT]
+duration=285.652
+size=893650000
+bit_rate=25042000
+[/FORMAT]";
+            VideoInfo info = VideoProcessor.ParseFfprobeOutput(ffprobeSample, @"D:\DOWNLOADS\viral_8k.mp4");
+            AssertEqual(7680, info.Width, "AttachedPic stream must be skipped so real 8K width is probed");
+            AssertEqual(4320, info.Height, "AttachedPic stream must be skipped so real 8K height is probed");
+
+            var caps = new EncoderCapabilities { HasAv1Nvenc = true, HasHevcNvenc = true, HasX264 = true, HasCudaHwAccel = true };
+            var crop = new CropBox { SourceWidth = 7680, SourceHeight = 4320, X = 0, Y = 552, Width = 7680, Height = 3216 };
+            string cropArgs = VideoProcessor.BuildCropArgs(new CropJobOptions
+            {
+                Source = info,
+                Crop = crop,
+                SinglePassCompress = true,
+                OutputResolution = OutputResolutionPreset.Auto,
+                OutputPath = @"D:\DOWNLOADS\out.mkv"
+            }, caps, @"D:\DOWNLOADS\out.priexo_tmp.mkv");
+
+            AssertTrue(cropArgs.Contains("-map 0:V -map 0:a? -map 0:s?"), "Crop must use -map 0:V to exclude attached_pic cover art");
+            AssertTrue(!cropArgs.Contains(" -map 0 "), "Crop must not use raw -map 0");
+        }
+
+        private static async Task TestAttachedPicCoverArtCropAsync(FfmpegPaths ffmpeg)
+        {
+            string work = Path.Combine(Path.GetTempPath(), "PriexoCoverArtTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(work);
+            try
+            {
+                string srcMp4 = Path.Combine(work, "mp4_with_cover.mp4");
+                string genArgs = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "-y -f lavfi -i \"smptebars=s=640x252:r=24:d=3,pad=640:360:0:54:black\" " +
+                    "-f lavfi -i \"sine=frequency=440:sample_rate=48000:duration=3\" " +
+                    "-f lavfi -i \"color=c=red:s=160x120:r=1:d=1\" " +
+                    "-map 0:v -map 1:a -map 2:v " +
+                    "-c:v:0 libx264 -preset ultrafast -pix_fmt yuv420p " +
+                    "-c:a aac " +
+                    "-c:v:1 mjpeg -disposition:v:1 attached_pic \"{0}\"",
+                    srcMp4);
+                await RunCheckedFfmpegAsync(ffmpeg.FfmpegExe, genArgs);
+
+                VideoInfo info = await VideoProcessor.ProbeVideoAsync(ffmpeg, srcMp4, CancellationToken.None);
+                AssertEqual(640, info.Width, "Cover-art MP4 width");
+                AssertEqual(360, info.Height, "Cover-art MP4 height");
+
+                CropBox crop = await BlackBarDetector.DetectAsync(ffmpeg, info, null, CancellationToken.None);
+                AssertTrue(crop.HasBarsToRemove, "Detects bars cleanly despite cover art");
+
+                EncoderCapabilities caps = await VideoProcessor.DetectEncodersAsync(ffmpeg, CancellationToken.None);
+                string outPath = Path.Combine(work, "cropped_cover.mkv");
+                string tmpPath = VideoProcessor.BuildTempPath(outPath);
+                string cropArgs = VideoProcessor.BuildCropArgs(new CropJobOptions
+                {
+                    Source = info,
+                    Crop = crop,
+                    SinglePassCompress = true,
+                    OutputResolution = OutputResolutionPreset.Auto,
+                    OutputPath = outPath
+                }, caps, tmpPath);
+
+                JobResult res = await VideoProcessor.RunFfmpegJobAsync(ffmpeg, cropArgs, tmpPath, outPath, info.DurationSeconds, null, CancellationToken.None);
+                AssertTrue(res.Success, "Cropping MP4 with attached_pic must succeed cleanly: " + res.ErrorMessage);
+                AssertEqual(crop.Width, res.OutputInfo.Width, "Output cropped width matches");
+                AssertEqual(crop.Height, res.OutputInfo.Height, "Output cropped height matches");
             }
             finally
             {
