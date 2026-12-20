@@ -22,6 +22,8 @@ namespace PriexoVideoCropper.Core
         public string ColorSpace { get; set; }
         public string ColorTransfer { get; set; }
         public string ColorPrimaries { get; set; }
+        public string SampleAspectRatio { get; set; }
+        public string DisplayAspectRatio { get; set; }
         public bool HasAudio { get; set; }
         public string AudioCodec { get; set; }
         public int AudioChannels { get; set; }
@@ -158,10 +160,58 @@ namespace PriexoVideoCropper.Core
             get { return TopBar > 0 || BottomBar > 0 || LeftBar > 0 || RightBar > 0; }
         }
 
+        public CropBox Clone()
+        {
+            var copy = new CropBox
+            {
+                X = X,
+                Y = Y,
+                Width = Width,
+                Height = Height,
+                SourceWidth = SourceWidth,
+                SourceHeight = SourceHeight,
+                Diagnostics = Diagnostics,
+                TopEdgeVerified = TopEdgeVerified,
+                BottomEdgeVerified = BottomEdgeVerified
+            };
+            if (Samples != null) copy.Samples.AddRange(Samples);
+            return copy;
+        }
+
+        public double AspectRatio
+        {
+            get { return Height > 0 ? (double)Width / Height : 0.0; }
+        }
+
+        public bool IsApproximately16x9
+        {
+            get { return Height > 0 && Math.Abs(AspectRatio - (16.0 / 9.0)) <= 0.015; }
+        }
+
+        public string AspectRatioLabel
+        {
+            get
+            {
+                if (Height <= 0) return "?";
+                double ar = AspectRatio;
+                if (Math.Abs(ar - (16.0 / 9.0)) <= 0.015) return "16:9";
+                if (Math.Abs(ar - (16.0 / 10.0)) <= 0.015) return "16:10";
+                if (Math.Abs(ar - (4.0 / 3.0)) <= 0.015) return "4:3";
+                if (Math.Abs(ar - (21.0 / 9.0)) <= 0.03) return "21:9";
+                return string.Format(CultureInfo.InvariantCulture, "{0:0.00}:1", ar);
+            }
+        }
+
         public string FfmpegFilter
         {
             get { return string.Format(CultureInfo.InvariantCulture, "crop={0}:{1}:{2}:{3}", Width, Height, X, Y); }
         }
+    }
+
+    public enum CropAspectMode
+    {
+        FullScreen16x9 = 0,
+        RemoveBarsOnly = 1
     }
 
     public sealed class TrimRange
@@ -231,6 +281,8 @@ namespace PriexoVideoCropper.Core
         public TrimRange Trim { get; set; }
         public EncoderChoice Encoder { get; set; }
         public OutputResolutionPreset OutputResolution { get; set; }
+        public bool ForceFullScreen16x9 { get; set; }
+        public bool AllowUpscale { get; set; }
         public bool TrueLossless { get; set; }
         public int QualityCq { get; set; }
         public bool SinglePassCompress { get; set; }

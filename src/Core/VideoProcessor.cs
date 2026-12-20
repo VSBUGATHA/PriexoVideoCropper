@@ -24,7 +24,7 @@ namespace PriexoVideoCropper.Core
 
             string args = string.Format(
                 CultureInfo.InvariantCulture,
-                "-v error -show_entries format=filename,duration,size,bit_rate -show_entries stream=index,codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,pix_fmt,color_range,color_space,color_transfer,color_primaries,channels,sample_rate,nb_frames:stream_disposition=attached_pic:stream_tags=DURATION,NUMBER_OF_FRAMES,BPS \"{0}\"",
+                "-v error -show_entries format=filename,duration,size,bit_rate -show_entries stream=index,codec_type,codec_name,width,height,sample_aspect_ratio,display_aspect_ratio,r_frame_rate,avg_frame_rate,pix_fmt,color_range,color_space,color_transfer,color_primaries,channels,sample_rate,nb_frames:stream_disposition=attached_pic:stream_tags=DURATION,NUMBER_OF_FRAMES,BPS \"{0}\"",
                 filePath);
 
             string stdout = await RunStdoutAsync(ffmpeg.FfprobeExe, args, ct).ConfigureAwait(false);
@@ -73,6 +73,8 @@ namespace PriexoVideoCropper.Core
                         info.ColorSpace = NormalizeColorTag(GetVal(dict, "color_space"));
                         info.ColorTransfer = NormalizeColorTag(GetVal(dict, "color_transfer"));
                         info.ColorPrimaries = NormalizeColorTag(GetVal(dict, "color_primaries"));
+                        info.SampleAspectRatio = NormalizeColorTag(GetVal(dict, "sample_aspect_ratio"));
+                        info.DisplayAspectRatio = NormalizeColorTag(GetVal(dict, "display_aspect_ratio"));
 
                         string fpsRaw = GetVal(dict, "avg_frame_rate");
                         if (string.IsNullOrEmpty(fpsRaw) || fpsRaw == "0/0")
@@ -224,7 +226,7 @@ namespace PriexoVideoCropper.Core
             return EncoderChoice.X264Cpu;
         }
 
-        public static bool ResolveOutputDimensions(int baseW, int baseH, OutputResolutionPreset preset, out int outW, out int outH)
+        public static bool ResolveOutputDimensions(int baseW, int baseH, OutputResolutionPreset preset, out int outW, out int outH, bool allowUpscale = false)
         {
             baseW = Math.Max(2, baseW & ~1);
             baseH = Math.Max(2, baseH & ~1);
@@ -249,8 +251,19 @@ namespace PriexoVideoCropper.Core
                     return false;
             }
 
-            double scale = Math.Min(1.0, Math.Min((double)boxW / baseW, (double)boxH / baseH));
-            if (scale >= 0.999)
+            // When the cropped picture is already ~16:9 and the user selects an explicit 16:9 preset
+            // with allowUpscale enabled, snap cleanly to exact boxW x boxH (e.g. 3840x2160 or 1920x1080).
+            double ratio = (double)baseW / baseH;
+            if (allowUpscale && Math.Abs(ratio - (16.0 / 9.0)) <= 0.015)
+            {
+                outW = boxW;
+                outH = boxH;
+                return outW != baseW || outH != baseH;
+            }
+
+            double rawScale = Math.Min((double)boxW / baseW, (double)boxH / baseH);
+            double scale = allowUpscale ? rawScale : Math.Min(1.0, rawScale);
+            if (Math.Abs(scale - 1.0) <= 0.001)
             {
                 outW = baseW;
                 outH = baseH;
@@ -298,7 +311,8 @@ namespace PriexoVideoCropper.Core
             int baseW = opts.Crop != null ? opts.Crop.Width : (opts.Source != null ? opts.Source.Width : 0);
             int baseH = opts.Crop != null ? opts.Crop.Height : (opts.Source != null ? opts.Source.Height : 0);
             int targetW, targetH;
-            bool scaled = ResolveOutputDimensions(baseW, baseH, opts.OutputResolution, out targetW, out targetH);
+            bool allowUpscale = opts.AllowUpscale || (opts.ForceFullScreen16x9 && opts.OutputResolution != OutputResolutionPreset.Auto);
+            bool scaled = ResolveOutputDimensions(baseW, baseH, opts.OutputResolution, out targetW, out targetH, allowUpscale);
 
             EncoderChoice enc = opts.TrueLossless
                 ? ResolveLosslessEncoder(opts.Encoder, caps, targetW, targetH)
@@ -318,10 +332,21 @@ namespace PriexoVideoCropper.Core
             // Exclude attached cover-art thumbnails (attached_pic) so video filters only target real video streams.
             sb.Append("-map 0:V -map 0:a? -map 0:s? ");
 
+            string srcSar = opts.Source != null ? (opts.Source.SampleAspectRatio ?? "") : "";
+            bool hasNonSquareSar = !string.IsNullOrEmpty(srcSar) && srcSar != "1:1" && srcSar != "0:1";
             string vf = scaled
                 ? string.Format(CultureInfo.InvariantCulture, "{0},scale={1}:{2}:flags=lanczos", opts.Crop.FfmpegFilter, targetW, targetH)
                 : opts.Crop.FfmpegFilter;
+            if (opts.ForceFullScreen16x9 || hasNonSquareSar)
+            {
+                if (opts.ForceFullScreen16x9)
+                    vf += ",setsar=1,setdar=16/9";
+                else
+                    vf += ",setsar=1";
+            }
             sb.AppendFormat(CultureInfo.InvariantCulture, "-vf \"{0}\" ", vf);
+            if (opts.ForceFullScreen16x9)
+                sb.Append("-aspect 16:9 ");
 
             if (opts.TrueLossless)
             {

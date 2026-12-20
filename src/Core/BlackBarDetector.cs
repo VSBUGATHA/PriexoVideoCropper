@@ -273,6 +273,87 @@ namespace PriexoVideoCropper.Core
             return copy[copy.Count / 2];
         }
 
+        /// <summary>
+        /// Center-crops an active picture box (typically after black bar removal) to a target
+        /// display aspect ratio (default 16:9) so the output fills 16:9 screens edge-to-edge
+        /// without top/bottom or left/right black bars during playback.
+        /// </summary>
+        public static CropBox FitBoxToAspectRatio(CropBox activeBox, double targetAspect = 16.0 / 9.0, double horizontalBias = 0.5)
+        {
+            if (activeBox == null) return null;
+            CropBox result = activeBox.Clone();
+            if (result.Width < 64 || result.Height < 64 || targetAspect <= 0.1) return result;
+
+            int srcW = result.SourceWidth > 0 ? result.SourceWidth : (result.X + result.Width);
+            int srcH = result.SourceHeight > 0 ? result.SourceHeight : (result.Y + result.Height);
+            int origX = result.X;
+            int origY = result.Y;
+            int origW = result.Width;
+            int origH = result.Height;
+            double currentAspect = (double)origW / origH;
+
+            if (Math.Abs(currentAspect - targetAspect) <= 0.015)
+            {
+                result.Diagnostics = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} Already fits {1} full-screen ({2}×{3}, zero bars on 16:9 displays).",
+                    string.IsNullOrEmpty(result.Diagnostics) ? "" : (result.Diagnostics + " "),
+                    result.AspectRatioLabel, result.Width, result.Height).Trim();
+                return result;
+            }
+
+            horizontalBias = Math.Max(0.0, Math.Min(1.0, horizontalBias));
+
+            if (currentAspect > targetAspect)
+            {
+                // Wider than target (e.g. 2.39:1 -> 16:9): crop left & right sides
+                int newW = 2 * (int)Math.Round((origH * targetAspect) / 2.0);
+                newW = Math.Max(64, Math.Min(origW & ~1, newW));
+                int trimTotal = origW - newW;
+                int trimLeft = ((int)Math.Round(trimTotal * horizontalBias)) & ~1;
+                trimLeft = Math.Max(0, Math.Min(trimTotal, trimLeft));
+
+                result.X = (origX + trimLeft) & ~1;
+                result.Width = newW;
+                if (result.X + result.Width > srcW)
+                    result.Width = (srcW - result.X) & ~1;
+
+                int addedLeft = result.X - origX;
+                int addedRight = (origX + origW) - (result.X + result.Width);
+                result.Diagnostics = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Active {0}×{1} ({2:0.00}:1) → Full-Screen 16:9 crop: {3} (removed T:{4}px B:{5}px L:{6}px R:{7}px; side trim L:{8}px R:{9}px).",
+                    origW, origH, currentAspect, result.FfmpegFilter,
+                    result.TopBar, result.BottomBar, result.LeftBar, result.RightBar,
+                    addedLeft, addedRight);
+            }
+            else
+            {
+                // Taller than target (e.g. 4:3 -> 16:9): crop top & bottom
+                int newH = 2 * (int)Math.Round((origW / targetAspect) / 2.0);
+                newH = Math.Max(64, Math.Min(origH & ~1, newH));
+                int trimTotal = origH - newH;
+                int trimTop = (trimTotal / 2) & ~1;
+                trimTop = Math.Max(0, Math.Min(trimTotal, trimTop));
+
+                result.Y = (origY + trimTop) & ~1;
+                result.Height = newH;
+                if (result.Y + result.Height > srcH)
+                    result.Height = (srcH - result.Y) & ~1;
+
+                int addedTop = result.Y - origY;
+                int addedBottom = (origY + origH) - (result.Y + result.Height);
+                result.Diagnostics = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Active {0}×{1} ({2:0.00}:1) → Full-Screen 16:9 crop: {3} (removed T:{4}px B:{5}px L:{6}px R:{7}px; vertical trim T:{8}px B:{9}px).",
+                    origW, origH, currentAspect, result.FfmpegFilter,
+                    result.TopBar, result.BottomBar, result.LeftBar, result.RightBar,
+                    addedTop, addedBottom);
+            }
+
+            return result;
+        }
+
         public static async Task<CropBox> DetectAsync(
             FfmpegPaths ffmpeg,
             VideoInfo video,

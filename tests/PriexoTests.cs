@@ -22,6 +22,7 @@ namespace PriexoVideoCropper.Tests
             Run("BlackBarDetector_PeelingsRealDistribution", TestPeelingsDistribution);
             Run("BlackBarDetector_NoBlackBars", TestNoBlackBars);
             Run("BlackBarDetector_Pillarbox4x3", TestPillarbox4x3);
+            Run("BlackBarDetector_FitBoxTo16x9", TestFitBoxTo16x9);
             Run("BlackBarDetector_ParseCropLines", TestParseCropLines);
             Run("VideoInfo_TimestampParseAndFormat", TestTimestamps);
             Run("VideoProcessor_CommandBuilders_VbrAndLossless", TestCommandBuilders);
@@ -42,6 +43,7 @@ namespace PriexoVideoCropper.Tests
                 RunAsync("Integration_LosslessAndVbrCropCompressTrim", () => TestEndToEndFfmpegAsync(ffmpeg)).GetAwaiter().GetResult();
                 RunAsync("Integration_TenBitBlackBarDetectionAndLosslessCrop", () => TestTenBitLosslessDetectionAndCropAsync(ffmpeg)).GetAwaiter().GetResult();
                 RunAsync("Integration_AttachedPicCoverArtCrop", () => TestAttachedPicCoverArtCropAsync(ffmpeg)).GetAwaiter().GetResult();
+                RunAsync("Integration_FullScreen16x9Crop", () => TestFullScreen16x9CropAsync(ffmpeg)).GetAwaiter().GetResult();
             }
 
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "\nSummary: {0} passed, {1} failed.", _passed, _failed));
@@ -166,6 +168,142 @@ namespace PriexoVideoCropper.Tests
             CropBox box = BlackBarDetector.ComputeConsensusCropBox(samples, 1920, 1080);
             AssertEqual(240, box.X, "X");
             AssertEqual(1440, box.Width, "Width");
+        }
+
+        private static void TestFitBoxTo16x9()
+        {
+            // 1. 4K letterboxed active picture (3840x1604, 2.39:1) -> center-crop sides to 2852x1604 (16:9)
+            var active4k = new CropBox { SourceWidth = 3840, SourceHeight = 2160, X = 0, Y = 278, Width = 3840, Height = 1604 };
+            CropBox fit4k = BlackBarDetector.FitBoxToAspectRatio(active4k, 16.0 / 9.0);
+            AssertEqual(2852, fit4k.Width, "4K 16:9 width");
+            AssertEqual(1604, fit4k.Height, "4K 16:9 height");
+            AssertEqual(494, fit4k.X, "4K 16:9 left offset");
+            AssertEqual(278, fit4k.Y, "4K 16:9 top offset preserved");
+            AssertTrue(fit4k.IsApproximately16x9, "4K fit box is ~16:9");
+
+            // 2. Already-cropped 3840x1604 cinemascope (like AK_47_NARAYANAMMA.mkv) -> 2852x1604 @ (494, 0)
+            var croppedScope = new CropBox { SourceWidth = 3840, SourceHeight = 1604, X = 0, Y = 0, Width = 3840, Height = 1604 };
+            CropBox fitScope = BlackBarDetector.FitBoxToAspectRatio(croppedScope, 16.0 / 9.0);
+            AssertEqual(2852, fitScope.Width, "Scope 16:9 width");
+            AssertEqual(1604, fitScope.Height, "Scope 16:9 height");
+            AssertEqual(494, fitScope.X, "Scope 16:9 left offset");
+            AssertEqual(0, fitScope.Y, "Scope 16:9 top offset");
+            AssertTrue(fitScope.LeftBar == 494 && fitScope.RightBar == 494, "Symmetric left/right trim");
+
+            // 3. 1080p letterbox (1920x804) -> 1430x804
+            var active1080 = new CropBox { SourceWidth = 1920, SourceHeight = 1080, X = 0, Y = 138, Width = 1920, Height = 804 };
+            CropBox fit1080 = BlackBarDetector.FitBoxToAspectRatio(active1080, 16.0 / 9.0);
+            AssertEqual(1430, fit1080.Width, "1080p 16:9 width");
+            AssertEqual(804, fit1080.Height, "1080p 16:9 height");
+            AssertTrue(fit1080.IsApproximately16x9, "1080p fit box is ~16:9");
+
+            // 4. 4:3 pillarbox active area (1440x1080) -> trims top & bottom to 1440x810
+            var active4x3 = new CropBox { SourceWidth = 1920, SourceHeight = 1080, X = 240, Y = 0, Width = 1440, Height = 1080 };
+            CropBox fit4x3 = BlackBarDetector.FitBoxToAspectRatio(active4x3, 16.0 / 9.0);
+            AssertEqual(1440, fit4x3.Width, "4:3 -> 16:9 width");
+            AssertEqual(810, fit4x3.Height, "4:3 -> 16:9 height");
+            AssertTrue(fit4x3.IsApproximately16x9, "4:3 fit box is 16:9");
+
+            // 5. Already 16:9 -> unchanged
+            var already16x9 = new CropBox { SourceWidth = 1920, SourceHeight = 1080, X = 0, Y = 0, Width = 1920, Height = 1080 };
+            CropBox fitSame = BlackBarDetector.FitBoxToAspectRatio(already16x9, 16.0 / 9.0);
+            AssertEqual(1920, fitSame.Width, "Already 16:9 width unchanged");
+            AssertEqual(1080, fitSame.Height, "Already 16:9 height unchanged");
+
+            // 6. Explicit 4K UHD resolution with allowUpscale snaps 2852x1604 -> exact 3840x2160
+            int upW, upH;
+            bool upscaled = VideoProcessor.ResolveOutputDimensions(2852, 1604, OutputResolutionPreset.Uhd4K, out upW, out upH, allowUpscale: true);
+            AssertTrue(upscaled && upW == 3840 && upH == 2160, "allowUpscale snaps 16:9 crop to exact 3840x2160");
+
+            // 7. BuildCropArgs with ForceFullScreen16x9 includes setsar=1,setdar=16/9
+            var srcScope = new VideoInfo { FilePath = @"D:\Videos\scope.mkv", Width = 3840, Height = 1604, PixelFormat = "yuv420p10le", DurationSeconds = 192 };
+            var caps = new EncoderCapabilities { HasAv1Nvenc = true, HasHevcNvenc = true, HasX264 = true, HasCudaHwAccel = true };
+            string args16x9 = VideoProcessor.BuildCropArgs(new CropJobOptions
+            {
+                Source = srcScope,
+                Crop = fitScope,
+                ForceFullScreen16x9 = true,
+                SinglePassCompress = true,
+                OutputResolution = OutputResolutionPreset.Auto,
+                OutputPath = @"D:\Videos\scope_16x9.mkv"
+            }, caps, @"D:\Videos\scope_16x9.priexo_tmp.mkv");
+            AssertTrue(args16x9.Contains("-vf \"crop=2852:1604:494:0,setsar=1,setdar=16/9\""), "16:9 crop sets DAR 16:9");
+
+            string args4kUp = VideoProcessor.BuildCropArgs(new CropJobOptions
+            {
+                Source = srcScope,
+                Crop = fitScope,
+                ForceFullScreen16x9 = true,
+                AllowUpscale = true,
+                SinglePassCompress = true,
+                OutputResolution = OutputResolutionPreset.Uhd4K,
+                OutputPath = @"D:\Videos\scope_4k.mkv"
+            }, caps, @"D:\Videos\scope_4k.priexo_tmp.mkv");
+            AssertTrue(args4kUp.Contains("-vf \"crop=2852:1604:494:0,scale=3840:2160:flags=lanczos,setsar=1,setdar=16/9\""), "4K upscale 16:9 crop sets 3840x2160 and DAR 16:9");
+        }
+
+        private static async Task TestFullScreen16x9CropAsync(FfmpegPaths ffmpeg)
+        {
+            string work = Path.Combine(Path.GetTempPath(), "Priexo16x9Test_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(work);
+            try
+            {
+                string srcPath = Path.Combine(work, "cinemascope_239.mkv");
+                string genArgs = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "-y -f lavfi -i \"smptebars=s=640x268:r=24:d=3\" " +
+                    "-f lavfi -i \"sine=frequency=440:sample_rate=48000:duration=3\" " +
+                    "-c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac \"{0}\"",
+                    srcPath);
+                await RunCheckedFfmpegAsync(ffmpeg.FfmpegExe, genArgs);
+
+                VideoInfo info = await VideoProcessor.ProbeVideoAsync(ffmpeg, srcPath, CancellationToken.None);
+                CropBox detected = await BlackBarDetector.DetectAsync(ffmpeg, info, null, CancellationToken.None);
+                CropBox fit16x9 = BlackBarDetector.FitBoxToAspectRatio(detected, 16.0 / 9.0);
+                Console.WriteLine("  16:9 Fit: " + fit16x9.Diagnostics);
+                AssertTrue(fit16x9.IsApproximately16x9, "Fitted box is ~16:9");
+
+                EncoderCapabilities caps = await VideoProcessor.DetectEncodersAsync(ffmpeg, CancellationToken.None);
+                string outPath = Path.Combine(work, "out_16x9.mkv");
+                string tmpPath = VideoProcessor.BuildTempPath(outPath);
+                string args = VideoProcessor.BuildCropArgs(new CropJobOptions
+                {
+                    Source = info,
+                    Crop = fit16x9,
+                    ForceFullScreen16x9 = true,
+                    SinglePassCompress = true,
+                    OutputResolution = OutputResolutionPreset.Auto,
+                    OutputPath = outPath
+                }, caps, tmpPath);
+
+                JobResult res = await VideoProcessor.RunFfmpegJobAsync(ffmpeg, args, tmpPath, outPath, info.DurationSeconds, null, CancellationToken.None);
+                AssertTrue(res.Success, "16:9 crop failed: " + res.ErrorMessage);
+                double outAr = (double)res.OutputInfo.Width / res.OutputInfo.Height;
+                AssertTrue(Math.Abs(outAr - (16.0 / 9.0)) <= 0.015, "Output pixel aspect ratio ~16:9 (got " + outAr + ")");
+
+                // Also verify explicit 720p 16:9 upscale produces literal 1280x720 with exact DAR 16:9
+                string out720 = Path.Combine(work, "out_16x9_720p.mkv");
+                string tmp720 = VideoProcessor.BuildTempPath(out720);
+                string args720 = VideoProcessor.BuildCropArgs(new CropJobOptions
+                {
+                    Source = info,
+                    Crop = fit16x9,
+                    ForceFullScreen16x9 = true,
+                    AllowUpscale = true,
+                    SinglePassCompress = true,
+                    OutputResolution = OutputResolutionPreset.Hd720p,
+                    OutputPath = out720
+                }, caps, tmp720);
+                JobResult res720 = await VideoProcessor.RunFfmpegJobAsync(ffmpeg, args720, tmp720, out720, info.DurationSeconds, null, CancellationToken.None);
+                AssertTrue(res720.Success, "720p 16:9 crop failed: " + res720.ErrorMessage);
+                AssertEqual(1280, res720.OutputInfo.Width, "720p 16:9 exact width");
+                AssertEqual(720, res720.OutputInfo.Height, "720p 16:9 exact height");
+                AssertTrue(res720.OutputInfo.DisplayAspectRatio == "16:9", "720p output DAR is exact 16:9 (got " + res720.OutputInfo.DisplayAspectRatio + ")");
+            }
+            finally
+            {
+                try { Directory.Delete(work, true); } catch { }
+            }
         }
 
         private static void TestParseCropLines()

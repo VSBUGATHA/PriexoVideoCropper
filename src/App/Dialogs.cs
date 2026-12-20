@@ -49,9 +49,15 @@ namespace PriexoVideoCropper.App
             string outSize = cropResult.OutputInfo != null
                 ? VideoInfo.FormatBytes(cropResult.OutputInfo.FileSizeBytes)
                 : (File.Exists(cropResult.OutputPath) ? VideoInfo.FormatBytes(new FileInfo(cropResult.OutputPath).Length) : "");
+            string aspectTag = "";
+            if (cropResult.OutputInfo != null && cropResult.OutputInfo.Height > 0)
+            {
+                double ar = (double)cropResult.OutputInfo.Width / cropResult.OutputInfo.Height;
+                aspectTag = Math.Abs(ar - (16.0 / 9.0)) <= 0.015 ? " (16:9 Full Screen)" : string.Format(CultureInfo.InvariantCulture, " ({0:0.00}:1)", ar);
+            }
             string dims = cropResult.OutputInfo != null
-                ? string.Format(CultureInfo.InvariantCulture, "{0}×{1} @ {2:0.##} fps", cropResult.OutputInfo.Width, cropResult.OutputInfo.Height, cropResult.OutputInfo.Fps)
-                : (box != null ? string.Format(CultureInfo.InvariantCulture, "{0}×{1}", box.Width, box.Height) : "");
+                ? string.Format(CultureInfo.InvariantCulture, "{0}×{1}{2} @ {3:0.##} fps", cropResult.OutputInfo.Width, cropResult.OutputInfo.Height, aspectTag, cropResult.OutputInfo.Fps)
+                : (box != null ? string.Format(CultureInfo.InvariantCulture, "{0}×{1} ({2})", box.Width, box.Height, box.AspectRatioLabel) : "");
 
             var infoCard = new StackPanel();
             infoCard.Children.Add(Theme.MakeMuted("Cropped file saved to:", 12));
