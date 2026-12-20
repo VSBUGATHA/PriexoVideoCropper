@@ -354,6 +354,110 @@ namespace PriexoVideoCropper.Core
             return result;
         }
 
+        /// <summary>
+        /// Scans inside a user-selected manual crop box and removes any remaining encoded
+        /// black bars (top, bottom, left, or right) without changing the box into a fixed
+        /// aspect ratio or expanding outside the user's selection.
+        /// </summary>
+        public static async Task<CropBox> TightenBarsInsideBoxAsync(
+            FfmpegPaths ffmpeg,
+            VideoInfo video,
+            CropBox selection,
+            IProgress<string> statusProgress,
+            CancellationToken ct)
+        {
+            if (video == null || selection == null) return selection;
+            CropBox baseSel = selection.Clone();
+            if (baseSel.Width < 64 || baseSel.Height < 64) return baseSel;
+
+            List<double> points = GetSampleTimestamps(video.DurationSeconds);
+            var samples = new List<CropSample>();
+
+            for (int i = 0; i < points.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                double t = points[i];
+                if (statusProgress != null)
+                {
+                    statusProgress.Report(string.Format(
+                        CultureInfo.InvariantCulture,
+                        "Checking black bars inside selection ({0}/{1}) at {2}...",
+                        i + 1, points.Count, VideoInfo.FormatTimestamp(t)));
+                }
+
+                string args = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "-ss {0} -i \"{1}\" -frames:v 4 -vf \"crop={2}:{3}:{4}:{5},format=yuv420p,cropdetect=20:2:0\" -f null -",
+                    t.ToString("0.###", CultureInfo.InvariantCulture),
+                    video.FilePath,
+                    baseSel.Width, baseSel.Height, baseSel.X, baseSel.Y);
+
+                string stderr = await RunProcessCaptureStderrAsync(ffmpeg.FfmpegExe, args, ct).ConfigureAwait(false);
+                CropSample sample = ParseLastCropLine(stderr, t);
+                if (sample != null) samples.Add(sample);
+            }
+
+            CropBox inner = ComputeConsensusCropBox(samples, baseSel.Width, baseSel.Height);
+            // Guard against ultra-dark scenes accidentally collapsing the user's selection
+            if (inner.Width < Math.Max(64, baseSel.Width * 0.25) ||
+                inner.Height < Math.Max(64, baseSel.Height * 0.25))
+            {
+                baseSel.Diagnostics = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Kept manual selection {0} ({1}); inner area appeared mostly dark.",
+                    baseSel.FfmpegFilter, baseSel.AspectRatioLabel);
+                return baseSel;
+            }
+
+            var result = new CropBox
+            {
+                SourceWidth = video.Width,
+                SourceHeight = video.Height,
+                X = (baseSel.X + inner.X) & ~1,
+                Y = (baseSel.Y + inner.Y) & ~1,
+                Width = Math.Max(64, inner.Width & ~1),
+                Height = Math.Max(64, inner.Height & ~1),
+                Samples = samples
+            };
+
+            // Clamp strictly inside the user's original selection
+            int selRight = baseSel.X + baseSel.Width;
+            int selBottom = baseSel.Y + baseSel.Height;
+            if (result.X < baseSel.X) result.X = baseSel.X;
+            if (result.Y < baseSel.Y) result.Y = baseSel.Y;
+            if (result.X + result.Width > selRight) result.Width = (selRight - result.X) & ~1;
+            if (result.Y + result.Height > selBottom) result.Height = (selBottom - result.Y) & ~1;
+
+            int shavedT = result.Y - baseSel.Y;
+            int shavedB = selBottom - (result.Y + result.Height);
+            int shavedL = result.X - baseSel.X;
+            int shavedR = selRight - (result.X + result.Width);
+
+            if ((shavedT > 0 || shavedB > 0 || shavedL > 0 || shavedR > 0) && samples.Count > 0)
+            {
+                double verifyTime = video.DurationSeconds * 0.5;
+                var matchingSample = samples.FirstOrDefault(s =>
+                    s != null &&
+                    Math.Abs(s.Y - inner.Y) <= 8 &&
+                    Math.Abs((s.Y + s.Height) - (inner.Y + inner.Height)) <= 8);
+                if (matchingSample != null) verifyTime = matchingSample.TimestampSeconds;
+
+                if (statusProgress != null)
+                {
+                    statusProgress.Report("Verifying selection edge pixels with signalstats...");
+                }
+                await VerifyAndTightenEdgesAsync(ffmpeg, video, result, verifyTime, ct).ConfigureAwait(false);
+            }
+
+            result.Diagnostics = string.Format(
+                CultureInfo.InvariantCulture,
+                "Manual free crop: {0} ({1}) — auto-removed bars inside selection (T:{2}px B:{3}px L:{4}px R:{5}px).",
+                result.FfmpegFilter, result.AspectRatioLabel,
+                result.Y - baseSel.Y, selBottom - (result.Y + result.Height),
+                result.X - baseSel.X, selRight - (result.X + result.Width));
+            return result;
+        }
+
         public static async Task<CropBox> DetectAsync(
             FfmpegPaths ffmpeg,
             VideoInfo video,
@@ -457,6 +561,28 @@ namespace PriexoVideoCropper.Core
                 box.BottomEdgeVerified = true;
             }
 
+            if (box.LeftBar > 0)
+            {
+                for (int step = 0; step < maxNudgeSteps && box.Width > 32; step++)
+                {
+                    bool hasContent = await CheckEdgeStripHasContentAsync(ffmpeg.FfmpegExe, video.FilePath, atSeconds, 2, box.Height, box.X, box.Y, ct).ConfigureAwait(false);
+                    if (hasContent) break;
+                    box.X += 2;
+                    box.Width -= 2;
+                }
+            }
+
+            if (box.RightBar > 0)
+            {
+                for (int step = 0; step < maxNudgeSteps && box.Width > 32; step++)
+                {
+                    int stripX = box.X + box.Width - 2;
+                    bool hasContent = await CheckEdgeStripHasContentAsync(ffmpeg.FfmpegExe, video.FilePath, atSeconds, 2, box.Height, stripX, box.Y, ct).ConfigureAwait(false);
+                    if (hasContent) break;
+                    box.Width -= 2;
+                }
+            }
+
             box.Diagnostics = string.Format(
                 CultureInfo.InvariantCulture,
                 "{0} Edge check: {1} (top {2}, bottom {3}).",
@@ -466,14 +592,20 @@ namespace PriexoVideoCropper.Core
                 box.BottomEdgeVerified ? "clean" : "unverified");
         }
 
-        private static async Task<bool> CheckEdgeStripHasContentAsync(
+        private static Task<bool> CheckEdgeStripHasContentAsync(
             string ffmpegExe, string videoPath, double atSeconds, int w, int x, int y, CancellationToken ct)
+        {
+            return CheckEdgeStripHasContentAsync(ffmpegExe, videoPath, atSeconds, w, 2, x, y, ct);
+        }
+
+        private static async Task<bool> CheckEdgeStripHasContentAsync(
+            string ffmpegExe, string videoPath, double atSeconds, int w, int h, int x, int y, CancellationToken ct)
         {
             string args = string.Format(
                 CultureInfo.InvariantCulture,
-                "-v info -ss {0} -i \"{1}\" -frames:v 1 -vf \"crop={2}:2:{3}:{4},format=yuv420p,signalstats,metadata=print:file=-\" -f null -",
+                "-v info -ss {0} -i \"{1}\" -frames:v 1 -vf \"crop={2}:{3}:{4}:{5},format=yuv420p,signalstats,metadata=print:file=-\" -f null -",
                 atSeconds.ToString("0.###", CultureInfo.InvariantCulture),
-                videoPath, w, x, y);
+                videoPath, w, h, x, y);
 
             string output = await RunProcessCaptureBothAsync(ffmpegExe, args, ct).ConfigureAwait(false);
             double yAvg = -1, yMax = -1;

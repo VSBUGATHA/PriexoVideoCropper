@@ -81,7 +81,6 @@ namespace PriexoVideoCropper.App
 
         // Crop controls
         private RadioButton _rbCropAuto16x9;
-        private RadioButton _rbCropAuto;
         private RadioButton _rbCropManual;
         private TextBlock _lblDetectSummary;
         private Button _btnRedetect;
@@ -99,6 +98,7 @@ namespace PriexoVideoCropper.App
         private ComboBox _cbCropResolution;
         private ComboBox _cbCropEncoder;
         private CheckBox _chkCropVerifyQuality;
+        private CheckBox _chkCropFillPlayback;
         private TextBox _tbCropOutput;
         private CheckBox _chkCropOverwrite;
         private Button _btnRunCrop;
@@ -624,13 +624,18 @@ namespace PriexoVideoCropper.App
 
             _rbCropAuto16x9 = new RadioButton
             {
-                Content = "Auto-Detect + Full-Screen 16:9 (Removes black bars & side-crops to 16:9 — No Bars) [Default]",
+                Content = new TextBlock
+                {
+                    Text = "Auto-Detect (Selects active area without black bars — No side-crop)",
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = Theme.TextBrush,
+                    FontSize = 12.2,
+                    FontWeight = FontWeights.SemiBold
+                },
                 GroupName = "CropSelectionMode",
                 IsChecked = true,
-                Foreground = Theme.TextBrush,
-                FontSize = 12.2,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(0, 2, 0, 3)
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 2, 0, 5)
             };
             _rbCropAuto16x9.Checked += async (s, e) =>
             {
@@ -644,33 +649,17 @@ namespace PriexoVideoCropper.App
                 }
             };
 
-            _rbCropAuto = new RadioButton
-            {
-                Content = "Auto-Detect Black Bars Only (Keeps wide aspect ratio, e.g. 2.39:1)",
-                GroupName = "CropSelectionMode",
-                IsChecked = false,
-                Foreground = Theme.TextBrush,
-                FontSize = 12.2,
-                Margin = new Thickness(0, 0, 0, 3)
-            };
-            _rbCropAuto.Checked += async (s, e) =>
-            {
-                if (_isUpdatingUi) return;
-                if (_video != null && !_isBusy)
-                {
-                    if (_detectedActiveBox != null)
-                        ApplyDetectedBoxForCurrentMode();
-                    else
-                        await RunBlackBarDetectionAsync();
-                }
-            };
-
             _rbCropManual = new RadioButton
             {
-                Content = "Manual Video Selection (Drag box / borders on Preview Frame or adjust sliders)",
+                Content = new TextBlock
+                {
+                    Text = "Manual Selection (Free drag — auto-removes black bars inside selection)",
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = Theme.TextBrush,
+                    FontSize = 12.2
+                },
                 GroupName = "CropSelectionMode",
-                Foreground = Theme.TextBrush,
-                FontSize = 12.2,
+                VerticalContentAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 0, 8)
             };
             _rbCropManual.Checked += (s, e) =>
@@ -680,14 +669,14 @@ namespace PriexoVideoCropper.App
                 {
                     _lblDetectSummary.Text = string.Format(
                         CultureInfo.InvariantCulture,
-                        "Manual mode ({0}, {1}): drag borders or draw a box directly on the preview frame, or use sliders/Fit 16:9 below.",
+                        "Manual free-crop mode ({0}, {1}): drag any border freely, draw a box, or adjust Top/Bottom/Left/Right below.",
                         _cropBox.FfmpegFilter, _cropBox.AspectRatioLabel);
                     _lblDetectSummary.Foreground = Theme.CyanBrush;
+                    UpdateResolutionAndBitrateUi();
                 }
                 RedrawCropOverlay();
             };
             detStack.Children.Add(_rbCropAuto16x9);
-            detStack.Children.Add(_rbCropAuto);
             detStack.Children.Add(_rbCropManual);
 
             _lblDetectSummary = Theme.MakeMuted("Load a video to automatically scan 11 points, or switch to Manual mode to drag crop handles on the preview.", 12);
@@ -706,9 +695,9 @@ namespace PriexoVideoCropper.App
             detStack.Children.Add(BuildMarginSliderRow("Top Bar Slider:", out _slTopBar));
             detStack.Children.Add(BuildMarginSliderRow("Bottom Bar Slider:", out _slBottomBar));
 
-            var btnFit16x9 = Theme.MakeButton("Fit 16:9 (No Bars)", primary: false);
+            var btnFit16x9 = Theme.MakeButton("Fit Full-Screen (No Bars)", primary: false);
             btnFit16x9.Margin = new Thickness(0, 8, 8, 0);
-            btnFit16x9.ToolTip = "Center-crop the active picture to exact 16:9 so playback fills 16:9 screens edge-to-edge without black bars.";
+            btnFit16x9.ToolTip = "Center-crop the active picture to full screen so playback fills the display edge-to-edge without black bars.";
             btnFit16x9.Click += async (s, e) => await ApplyFit16x9Async();
 
             var btnApplyMargins = Theme.MakeButton("Apply Margins");
@@ -794,8 +783,14 @@ namespace PriexoVideoCropper.App
             _cbCropEncoder = CreateEncoderComboBox();
             outStack.Children.Add(_cbCropEncoder);
 
+            _chkCropFillPlayback = Theme.MakeCheckBox("Fill screen on playback (no black bars — stretches wide video to fit screen; uncheck for natural ratio)", true);
+            _chkCropFillPlayback.Margin = new Thickness(0, 8, 0, 2);
+            _chkCropFillPlayback.Checked += (s, e) => { if (!_isUpdatingUi) UpdateResolutionAndBitrateUi(); };
+            _chkCropFillPlayback.Unchecked += (s, e) => { if (!_isUpdatingUi) UpdateResolutionAndBitrateUi(); };
+            outStack.Children.Add(_chkCropFillPlayback);
+
             _chkCropVerifyQuality = Theme.MakeCheckBox("Verify PSNR / SSIM quality after crop (0–3s check)", true);
-            _chkCropVerifyQuality.Margin = new Thickness(0, 8, 0, 2);
+            _chkCropVerifyQuality.Margin = new Thickness(0, 4, 0, 2);
             outStack.Children.Add(_chkCropVerifyQuality);
 
             outStack.Children.Add(MakeFieldLabel("Output File"));
@@ -810,7 +805,7 @@ namespace PriexoVideoCropper.App
             _chkCropOverwrite.Margin = new Thickness(0, 8, 0, 10);
             outStack.Children.Add(_chkCropOverwrite);
 
-            _btnRunCrop = Theme.MakeButton("Crop Video (Full-Screen 16:9, No Black Bars)", primary: true);
+            _btnRunCrop = Theme.MakeButton("Crop Video (Full-Screen, No Black Bars)", primary: true);
             _btnRunCrop.FontSize = 14;
             _btnRunCrop.Padding = new Thickness(16, 10, 16, 10);
             _btnRunCrop.Click += async (s, e) => await RunCropAsync();
@@ -1678,10 +1673,10 @@ namespace PriexoVideoCropper.App
             int cropBaseW = _cropBox != null ? _cropBox.Width : _video.Width;
             int cropBaseH = _cropBox != null ? _cropBox.Height : _video.Height;
             string cropAspectTag = _cropBox != null ? _cropBox.AspectRatioLabel : "";
-            bool is16x9Target = (_rbCropAuto16x9 != null && _rbCropAuto16x9.IsChecked == true) ||
-                                (_cropBox != null && _cropBox.IsApproximately16x9);
+            bool fillPlayback = _chkCropFillPlayback != null && _chkCropFillPlayback.IsChecked == true;
+            bool isNear16x9 = _cropBox != null && _cropBox.IsApproximately16x9;
             OutputResolutionPreset cropResPreset = GetSelectedResolution(_cbCropResolution);
-            bool allowCropUpscale = is16x9Target && cropResPreset != OutputResolutionPreset.Auto;
+            bool allowCropUpscale = (fillPlayback || isNear16x9) && cropResPreset != OutputResolutionPreset.Auto;
 
             SetResolutionAutoLabel(_cbCropResolution,
                 string.Format(CultureInfo.InvariantCulture, "Auto (Match Cropped Video — {0}×{1}, {2})", cropBaseW, cropBaseH, cropAspectTag));
@@ -1693,8 +1688,11 @@ namespace PriexoVideoCropper.App
             if (_lblCropModeHint != null && _cbCropMode != null)
             {
                 int outW, outH;
-                VideoProcessor.ResolveOutputDimensions(cropBaseW, cropBaseH, cropResPreset, out outW, out outH, allowCropUpscale);
-                string outAspectLabel = is16x9Target ? "16:9 Full Screen" : cropAspectTag;
+                if (fillPlayback)
+                    VideoProcessor.ResolveFill16x9Dimensions(cropBaseW, cropBaseH, cropResPreset, out outW, out outH);
+                else
+                    VideoProcessor.ResolveOutputDimensions(cropBaseW, cropBaseH, cropResPreset, out outW, out outH, allowCropUpscale);
+                string outAspectLabel = fillPlayback ? "Fill Screen — No Bars, SAR 1:1" : ("Natural " + cropAspectTag);
                 int idx = _cbCropMode.SelectedIndex;
                 if (idx == 0)
                 {
@@ -1724,9 +1722,7 @@ namespace PriexoVideoCropper.App
             }
             if (_btnRunCrop != null)
             {
-                _btnRunCrop.Content = is16x9Target
-                    ? "Crop Video (Full-Screen 16:9, No Black Bars)"
-                    : "Crop Video (Remove Black Bars Only)";
+                _btnRunCrop.Content = "Crop Video (Full-Screen, No Black Bars)";
             }
         }
 
@@ -1991,10 +1987,8 @@ namespace PriexoVideoCropper.App
         private void ApplyDetectedBoxForCurrentMode()
         {
             if (_detectedActiveBox == null) return;
-            bool fit16x9 = _rbCropAuto16x9 != null && _rbCropAuto16x9.IsChecked == true;
-            _cropBox = fit16x9
-                ? BlackBarDetector.FitBoxToAspectRatio(_detectedActiveBox, 16.0 / 9.0)
-                : _detectedActiveBox.Clone();
+            // Always select the exact full active area (black bars removed, NO 16:9 side-crop).
+            _cropBox = _detectedActiveBox.Clone();
 
             _isUpdatingUi = true;
             SyncCropInputsFromBox();
@@ -2088,7 +2082,7 @@ namespace PriexoVideoCropper.App
             int bottom = ((int)Math.Round(_slBottomBar.Value)) & ~1;
             int left = ParseNonNegInt(_tbLeftBar.Text) & ~1;
             int right = ParseNonNegInt(_tbRightBar.Text) & ~1;
-            ApplyMarginsImmediate(top, bottom, left, right, "Manual slider crop");
+            ApplyMarginsImmediate(top, bottom, left, right, "Manual free-crop slider");
         }
 
         private void SyncCropInputsFromBox()
@@ -2135,7 +2129,8 @@ namespace PriexoVideoCropper.App
             _cropBox.Diagnostics = string.Format(
                 CultureInfo.InvariantCulture,
                 "{0}: crop={1}:{2}:{3}:{4} ({5}) — T:{6}px B:{7}px L:{8}px R:{9}px.",
-                originLabel, w, h, left, top, _cropBox.AspectRatioLabel, top, bottom, left, right);
+                originLabel, _cropBox.Width, _cropBox.Height, _cropBox.X, _cropBox.Y,
+                _cropBox.AspectRatioLabel, _cropBox.TopBar, _cropBox.BottomBar, _cropBox.LeftBar, _cropBox.RightBar);
             SyncCropInputsFromBox();
             _lblDetectSummary.Text = _cropBox.Diagnostics;
             _lblDetectSummary.Foreground = _cropBox.HasBarsToRemove ? Theme.CyanBrush : Theme.MutedBrush;
@@ -2165,7 +2160,7 @@ namespace PriexoVideoCropper.App
                 _rbCropManual.IsChecked = true;
                 _isUpdatingUi = false;
             }
-            ApplyMarginsImmediate(top, bottom, left, right, "Manual crop set");
+            ApplyMarginsImmediate(top, bottom, left, right, "Manual free crop set");
             await RefreshPreviewAsync();
         }
 
@@ -2361,23 +2356,23 @@ namespace PriexoVideoCropper.App
             switch (_dragMode)
             {
                 case CropDragMode.TopEdge:
-                    ApplyMarginsImmediate(Math.Max(0, sTop + dy), sBottom, sLeft, sRight, "Manual preview drag");
+                    ApplyMarginsImmediate(Math.Max(0, sTop + dy), sBottom, sLeft, sRight, "Free crop drag");
                     break;
                 case CropDragMode.BottomEdge:
-                    ApplyMarginsImmediate(sTop, Math.Max(0, sBottom - dy), sLeft, sRight, "Manual preview drag");
+                    ApplyMarginsImmediate(sTop, Math.Max(0, sBottom - dy), sLeft, sRight, "Free crop drag");
                     break;
                 case CropDragMode.LeftEdge:
-                    ApplyMarginsImmediate(sTop, sBottom, Math.Max(0, sLeft + dx), sRight, "Manual preview drag");
+                    ApplyMarginsImmediate(sTop, sBottom, Math.Max(0, sLeft + dx), sRight, "Free crop drag");
                     break;
                 case CropDragMode.RightEdge:
-                    ApplyMarginsImmediate(sTop, sBottom, sLeft, Math.Max(0, sRight - dx), "Manual preview drag");
+                    ApplyMarginsImmediate(sTop, sBottom, sLeft, Math.Max(0, sRight - dx), "Free crop drag");
                     break;
                 case CropDragMode.MoveBox:
                     int newX = Math.Max(0, Math.Min(sLeft + dx, _video.Width - _dragStartCrop.Width)) & ~1;
                     int newY = Math.Max(0, Math.Min(sTop + dy, _video.Height - _dragStartCrop.Height)) & ~1;
                     int newRight = _video.Width - newX - _dragStartCrop.Width;
                     int newBottom = _video.Height - newY - _dragStartCrop.Height;
-                    ApplyMarginsImmediate(newY, newBottom, newX, newRight, "Manual preview drag");
+                    ApplyMarginsImmediate(newY, newBottom, newX, newRight, "Free crop move");
                     break;
                 case CropDragMode.NewRect:
                     int x1 = ((int)Math.Round((Math.Min(_dragStartCanvas.X, pt.X) - offset.X) / scaleX)) & ~1;
@@ -2388,7 +2383,7 @@ namespace PriexoVideoCropper.App
                     x2 = Math.Max(x1 + 64, Math.Min(x2, _video.Width));
                     y1 = Math.Max(0, Math.Min(y1, _video.Height - 64));
                     y2 = Math.Max(y1 + 64, Math.Min(y2, _video.Height));
-                    ApplyMarginsImmediate(y1, _video.Height - y2, x1, _video.Width - x2, "Manual preview drag");
+                    ApplyMarginsImmediate(y1, _video.Height - y2, x1, _video.Width - x2, "Free crop drag");
                     break;
             }
         }
@@ -2407,8 +2402,7 @@ namespace PriexoVideoCropper.App
             _cropOverlayCanvas.Children.Clear();
             if (_video == null || _cropBox == null || _imgPreview.Source == null) return;
             if (_activeTabIndex != 0 || _chkPreviewCropped.IsChecked == true) return;
-            bool showManualGuides = _rbCropManual != null && _rbCropManual.IsChecked == true;
-            if (!_cropBox.HasBarsToRemove && !showManualGuides) return;
+            // Always show the selection box, handles, and badge in both Auto and Manual modes.
 
             Point offset;
             double ctrlW, ctrlH;
@@ -2452,7 +2446,8 @@ namespace PriexoVideoCropper.App
                 ? string.Format(CultureInfo.InvariantCulture, "Crop {0}×{1} ({2})  T:{3} B:{4} L:{5} R:{6}",
                     _cropBox.Width, _cropBox.Height, _cropBox.AspectRatioLabel,
                     _cropBox.TopBar, _cropBox.BottomBar, _cropBox.LeftBar, _cropBox.RightBar)
-                : string.Format(CultureInfo.InvariantCulture, "Drag borders or draw crop box ({0})", _cropBox.AspectRatioLabel);
+                : string.Format(CultureInfo.InvariantCulture, "Active {0}×{1} ({2})  T:0 B:0 L:0 R:0",
+                    _cropBox.Width, _cropBox.Height, _cropBox.AspectRatioLabel);
             var badge = new Border
             {
                 Background = new SolidColorBrush(Color.FromArgb(200, 14, 18, 28)),
@@ -2523,8 +2518,46 @@ namespace PriexoVideoCropper.App
                 MessageBox.Show(this, "Cropped dimensions are too small (minimum 64×64).", "Invalid Crop", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+            bool isManualMode = _rbCropManual != null && _rbCropManual.IsChecked == true;
             ApplyMarginsImmediate(mTop, mBottom, mLeft, mRight,
-                (_rbCropAuto16x9 != null && _rbCropAuto16x9.IsChecked == true) ? "Full-Screen 16:9 crop" : "Active crop");
+                isManualMode ? "Manual free crop" : "Auto crop");
+
+            // Automatically detect & remove any remaining encoded black bars inside the user's manual selection
+            // (keeps exact free-form aspect ratio, zero stretching, never expands outside selection).
+            if (isManualMode && _ffmpeg != null && _ffmpeg.IsValid)
+            {
+                _jobCts = new CancellationTokenSource();
+                SetBusy(true, "Checking for black bars inside manual selection...");
+                try
+                {
+                    var scanStatus = new Progress<string>(msg => _lblProgressStatus.Text = msg);
+                    CropBox tightened = await BlackBarDetector.TightenBarsInsideBoxAsync(_ffmpeg, _video, _cropBox, scanStatus, _jobCts.Token);
+                    if (tightened != null)
+                    {
+                        _cropBox = tightened;
+                        _isUpdatingUi = true;
+                        SyncCropInputsFromBox();
+                        _isUpdatingUi = false;
+                        _lblDetectSummary.Text = _cropBox.Diagnostics;
+                        _lblDetectSummary.Foreground = Theme.CyanBrush;
+                        UpdateResolutionAndBitrateUi();
+                        RedrawCropOverlay();
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    SetBusy(false, "Cropping cancelled.");
+                    return;
+                }
+                catch
+                {
+                    // Fall back to user's manual selection if scan fails
+                }
+                finally
+                {
+                    SetBusy(false, "Ready to crop.");
+                }
+            }
 
             var trim = new TrimRange { Enabled = _chkCropInlineTrim.IsChecked == true };
             if (trim.Enabled)
@@ -2545,10 +2578,13 @@ namespace PriexoVideoCropper.App
             string finalOut = VideoProcessor.EnsureOutputPath(requestedOut, _chkCropOverwrite.IsChecked == true);
             string tempOut = VideoProcessor.BuildTempPath(finalOut);
 
+            // Keep the exact active/manual area (no forced side-crop!).
+            // When "Fill screen on playback" is checked, set display aspect to fill screen with zero black bars.
             bool singlePassSmart = _cbCropMode.SelectedIndex == 0;
             bool trueLossless = _cbCropMode.SelectedIndex == 2;
             OutputResolutionPreset outRes = GetSelectedResolution(_cbCropResolution);
-            bool force16x9 = (_rbCropAuto16x9 != null && _rbCropAuto16x9.IsChecked == true) || _cropBox.IsApproximately16x9;
+            bool fillPlayback = _chkCropFillPlayback != null && _chkCropFillPlayback.IsChecked == true;
+            bool force16x9 = fillPlayback || _cropBox.IsApproximately16x9;
             bool allowUpscale = force16x9 && outRes != OutputResolutionPreset.Auto;
             var opts = new CropJobOptions
             {
@@ -2575,8 +2611,8 @@ namespace PriexoVideoCropper.App
             SetBusy(true, trueLossless
                 ? "Cropping video (true lossless PSNR: ∞)..."
                 : (force16x9
-                    ? "Cropping video to full-screen 16:9 (no black bars)..."
-                    : "Cropping video (visually lossless auto, matching resolution)..."));
+                    ? "Cropping video to full-screen (no black bars)..."
+                    : "Cropping video (free crop)..."));
 
             var prog = new Progress<JobProgress>(p =>
             {
@@ -2587,7 +2623,9 @@ namespace PriexoVideoCropper.App
             JobResult res = await VideoProcessor.RunFfmpegJobAsync(_ffmpeg, args, tempOut, finalOut, expectedDur, prog, _jobCts.Token);
 
             int outW, outH;
-            bool scaled = VideoProcessor.ResolveOutputDimensions(_cropBox.Width, _cropBox.Height, outRes, out outW, out outH, allowUpscale);
+            bool scaled = force16x9
+                ? VideoProcessor.ResolveFill16x9Dimensions(_cropBox.Width, _cropBox.Height, outRes, out outW, out outH)
+                : VideoProcessor.ResolveOutputDimensions(_cropBox.Width, _cropBox.Height, outRes, out outW, out outH, allowUpscale);
             if (res.Success && opts.VerifyQuality && !trim.Enabled && !scaled)
             {
                 _lblProgressStatus.Text = "Verifying PSNR / SSIM quality score (0–3s check)...";
@@ -2850,7 +2888,6 @@ namespace PriexoVideoCropper.App
             _tbSourcePath.IsReadOnly = busy;
             _btnBrowse.IsEnabled = !busy;
             if (_rbCropAuto16x9 != null) _rbCropAuto16x9.IsEnabled = !busy;
-            _rbCropAuto.IsEnabled = !busy;
             _rbCropManual.IsEnabled = !busy;
             _slTopBar.IsEnabled = !busy && _video != null;
             _slBottomBar.IsEnabled = !busy && _video != null;

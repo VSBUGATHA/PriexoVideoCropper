@@ -44,6 +44,7 @@ namespace PriexoVideoCropper.Tests
                 RunAsync("Integration_TenBitBlackBarDetectionAndLosslessCrop", () => TestTenBitLosslessDetectionAndCropAsync(ffmpeg)).GetAwaiter().GetResult();
                 RunAsync("Integration_AttachedPicCoverArtCrop", () => TestAttachedPicCoverArtCropAsync(ffmpeg)).GetAwaiter().GetResult();
                 RunAsync("Integration_FullScreen16x9Crop", () => TestFullScreen16x9CropAsync(ffmpeg)).GetAwaiter().GetResult();
+                RunAsync("Integration_ManualTightenBarsInsideSelection", () => TestManualTightenBarsInsideSelectionAsync(ffmpeg)).GetAwaiter().GetResult();
             }
 
             Console.WriteLine(string.Format(CultureInfo.InvariantCulture, "\nSummary: {0} passed, {1} failed.", _passed, _failed));
@@ -240,6 +241,23 @@ namespace PriexoVideoCropper.Tests
                 OutputPath = @"D:\Videos\scope_4k.mkv"
             }, caps, @"D:\Videos\scope_4k.priexo_tmp.mkv");
             AssertTrue(args4kUp.Contains("-vf \"crop=2852:1604:494:0,scale=3840:2160:flags=lanczos,setsar=1,setdar=16/9\""), "4K upscale 16:9 crop sets 3840x2160 and DAR 16:9");
+
+            // 8. Active-area fill-screen outputs true 16:9 pixels (SAR 1:1) for Windows Movies & TV compatibility
+            int fw, fh;
+            AssertTrue(VideoProcessor.ResolveFill16x9Dimensions(3840, 1604, OutputResolutionPreset.Auto, out fw, out fh) && fw == 3840 && fh == 2160, "Fill 3840x1604 -> exact 3840x2160");
+            AssertTrue(VideoProcessor.ResolveFill16x9Dimensions(1920, 804, OutputResolutionPreset.Auto, out fw, out fh) && fw == 1920 && fh == 1080, "Fill 1920x804 -> exact 1920x1080");
+            AssertTrue(VideoProcessor.ResolveFill16x9Dimensions(1440, 1080, OutputResolutionPreset.Auto, out fw, out fh) && fw == 1920 && fh == 1080, "Fill 1440x1080 -> exact 1920x1080");
+            AssertTrue(!VideoProcessor.ResolveFill16x9Dimensions(2852, 1604, OutputResolutionPreset.Auto, out fw, out fh), "Fill leaves ~16:9 active box unscaled");
+            string argsFill = VideoProcessor.BuildCropArgs(new CropJobOptions
+            {
+                Source = srcScope,
+                Crop = croppedScope,
+                ForceFullScreen16x9 = true,
+                SinglePassCompress = true,
+                OutputResolution = OutputResolutionPreset.Auto,
+                OutputPath = @"D:\Videos\scope_fill.mkv"
+            }, caps, @"D:\Videos\scope_fill.priexo_tmp.mkv");
+            AssertTrue(argsFill.Contains("-vf \"crop=3840:1604:0:0,scale=3840:2160:flags=lanczos,setsar=1,setdar=16/9\""), "Fill 3840x1604 encodes real 3840x2160 pixels with SAR 1:1");
         }
 
         private static async Task TestFullScreen16x9CropAsync(FfmpegPaths ffmpeg)
@@ -299,6 +317,49 @@ namespace PriexoVideoCropper.Tests
                 AssertEqual(1280, res720.OutputInfo.Width, "720p 16:9 exact width");
                 AssertEqual(720, res720.OutputInfo.Height, "720p 16:9 exact height");
                 AssertTrue(res720.OutputInfo.DisplayAspectRatio == "16:9", "720p output DAR is exact 16:9 (got " + res720.OutputInfo.DisplayAspectRatio + ")");
+            }
+            finally
+            {
+                try { Directory.Delete(work, true); } catch { }
+            }
+        }
+
+        private static async Task TestManualTightenBarsInsideSelectionAsync(FfmpegPaths ffmpeg)
+        {
+            string work = Path.Combine(Path.GetTempPath(), "PriexoTightenTest_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(work);
+            try
+            {
+                // 640x360 video with 54px black bars top & bottom (active 640x252 @ y=54)
+                string srcPath = Path.Combine(work, "letterbox_manual.mkv");
+                string genArgs = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "-y -f lavfi -i \"smptebars=s=640x252:r=24:d=4,pad=640:360:0:54:black\" " +
+                    "-f lavfi -i \"sine=frequency=440:sample_rate=48000:duration=4\" " +
+                    "-c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac \"{0}\"",
+                    srcPath);
+                await RunCheckedFfmpegAsync(ffmpeg.FfmpegExe, genArgs);
+
+                VideoInfo info = await VideoProcessor.ProbeVideoAsync(ffmpeg, srcPath, CancellationToken.None);
+                // User manually selects x=40..600 (w=560) and y=20..340 (h=320), leaving 34px black bars top & bottom
+                var manualSel = new CropBox
+                {
+                    SourceWidth = 640,
+                    SourceHeight = 360,
+                    X = 40,
+                    Y = 20,
+                    Width = 560,
+                    Height = 320
+                };
+
+                CropBox tightened = await BlackBarDetector.TightenBarsInsideBoxAsync(ffmpeg, info, manualSel, null, CancellationToken.None);
+                Console.WriteLine("  Tightened: " + tightened.Diagnostics);
+
+                // Must keep user's custom left/right crop (X=40, W=560) and strip remaining top/bottom black bars (Y~54, H~252)
+                AssertEqual(40, tightened.X, "Manual X preserved");
+                AssertEqual(560, tightened.Width, "Manual Width preserved (no forced 16:9 side crop)");
+                AssertTrue(Math.Abs(tightened.Y - 54) <= 4, "Remaining top black bar removed (got Y=" + tightened.Y + ")");
+                AssertTrue(Math.Abs(tightened.Height - 252) <= 6, "Remaining bottom black bar removed (got H=" + tightened.Height + ")");
             }
             finally
             {

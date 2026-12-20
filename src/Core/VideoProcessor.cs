@@ -306,13 +306,69 @@ namespace PriexoVideoCropper.Core
             return Math.Round(Math.Max(1.0, Math.Min(resCapMbps, target)), 1);
         }
 
+        /// <summary>
+        /// Computes true 16:9 pixel dimensions (SAR 1:1) that hold the entire active box
+        /// without dropping or side-cropping pixels (used when Fill Screen on Playback is enabled
+        /// so players like Windows Movies & TV that ignore non-square SAR still show zero black bars).
+        /// </summary>
+        public static bool ResolveFill16x9Dimensions(int baseW, int baseH, OutputResolutionPreset preset, out int outW, out int outH)
+        {
+            baseW = Math.Max(2, baseW & ~1);
+            baseH = Math.Max(2, baseH & ~1);
+
+            if (preset != OutputResolutionPreset.Auto)
+            {
+                switch (preset)
+                {
+                    case OutputResolutionPreset.Uhd8K: outW = 7680; outH = 4320; break;
+                    case OutputResolutionPreset.Uhd4K: outW = 3840; outH = 2160; break;
+                    case OutputResolutionPreset.Qhd1440p: outW = 2560; outH = 1440; break;
+                    case OutputResolutionPreset.Fhd1080p: outW = 1920; outH = 1080; break;
+                    case OutputResolutionPreset.Hd720p: outW = 1280; outH = 720; break;
+                    default: outW = baseW; outH = baseH; break;
+                }
+                return outW != baseW || outH != baseH;
+            }
+
+            // Already ~16:9 (e.g. 2852x1604, 1920x1080, 3840x2160): keep exact pixels without scaling
+            if (Math.Abs(((double)baseW / baseH) - (16.0 / 9.0)) <= 0.015)
+            {
+                outW = baseW;
+                outH = baseH;
+                return false;
+            }
+
+            // Wider than 16:9 (e.g. 3840x1604 -> 3840x2160): keep full width, scale height up to exact 16:9
+            int fitH = 2 * (int)Math.Round((baseW * 9.0 / 16.0) / 2.0);
+            if (fitH >= baseH)
+            {
+                outW = baseW;
+                outH = fitH;
+                return outW != baseW || outH != baseH;
+            }
+
+            // Taller than 16:9 (e.g. 1440x1080 -> 1920x1080): keep full height, scale width up to exact 16:9
+            int fitW = 2 * (int)Math.Round((baseH * 16.0 / 9.0) / 2.0);
+            outW = fitW;
+            outH = baseH;
+            return outW != baseW || outH != baseH;
+        }
+
         public static string BuildCropArgs(CropJobOptions opts, EncoderCapabilities caps, string tempOutputPath)
         {
             int baseW = opts.Crop != null ? opts.Crop.Width : (opts.Source != null ? opts.Source.Width : 0);
             int baseH = opts.Crop != null ? opts.Crop.Height : (opts.Source != null ? opts.Source.Height : 0);
             int targetW, targetH;
-            bool allowUpscale = opts.AllowUpscale || (opts.ForceFullScreen16x9 && opts.OutputResolution != OutputResolutionPreset.Auto);
-            bool scaled = ResolveOutputDimensions(baseW, baseH, opts.OutputResolution, out targetW, out targetH, allowUpscale);
+            bool scaled;
+            if (opts.ForceFullScreen16x9)
+            {
+                scaled = ResolveFill16x9Dimensions(baseW, baseH, opts.OutputResolution, out targetW, out targetH);
+            }
+            else
+            {
+                bool allowUpscale = opts.AllowUpscale;
+                scaled = ResolveOutputDimensions(baseW, baseH, opts.OutputResolution, out targetW, out targetH, allowUpscale);
+            }
 
             EncoderChoice enc = opts.TrueLossless
                 ? ResolveLosslessEncoder(opts.Encoder, caps, targetW, targetH)
