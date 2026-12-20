@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -60,9 +62,11 @@ namespace PriexoVideoCropper.App
         private Button _tabBtnCrop;
         private Button _tabBtnCompress;
         private Button _tabBtnTrim;
+        private Button _tabBtnJoin;
         private FrameworkElement _panelCrop;
         private FrameworkElement _panelCompress;
         private FrameworkElement _panelTrim;
+        private FrameworkElement _panelJoin;
 
         // Preview controls
         private Grid _previewHost;
@@ -127,6 +131,59 @@ namespace PriexoVideoCropper.App
         private CheckBox _chkTrimOverwrite;
         private Button _btnRunTrim;
 
+        // Join controls
+        private sealed class JoinClipItem
+        {
+            public int Index { get; set; }
+            public VideoInfo Info { get; set; }
+            public string DisplayText
+            {
+                get
+                {
+                    if (Info == null) return "";
+                    string audioTag = Info.HasAudio
+                        ? string.Format(CultureInfo.InvariantCulture, "{0} {1}ch {2}Hz",
+                            string.IsNullOrEmpty(Info.AudioCodec) ? "audio" : Info.AudioCodec,
+                            Info.AudioChannels,
+                            Info.AudioSampleRate)
+                        : "No audio";
+                    return string.Format(CultureInfo.InvariantCulture,
+                        "{0}.  {1}\n     {2}×{3}  •  {4:0.##} fps  •  {5}  •  {6}  •  {7}  •  {8}",
+                        Index,
+                        Info.FileName,
+                        Info.Width,
+                        Info.Height,
+                        Info.Fps,
+                        VideoInfo.FormatTimestamp(Info.DurationSeconds),
+                        string.IsNullOrEmpty(Info.VideoCodec) ? "?" : Info.VideoCodec,
+                        VideoInfo.FormatBytes(Info.FileSizeBytes),
+                        audioTag);
+                }
+            }
+        }
+
+        private readonly List<VideoInfo> _joinClips = new List<VideoInfo>();
+        private readonly ObservableCollection<JoinClipItem> _joinDisplayItems = new ObservableCollection<JoinClipItem>();
+        private ListBox _lbJoinClips;
+        private TextBlock _lblJoinSummary;
+        private Border _joinCompatBanner;
+        private TextBlock _lblJoinCompat;
+        private RadioButton _rbJoinStreamCopy;
+        private RadioButton _rbJoinTrueLossless;
+        private ComboBox _cbJoinResolution;
+        private ComboBox _cbJoinEncoder;
+        private TextBlock _lblJoinModeHint;
+        private CheckBox _chkJoinVerify;
+        private CheckBox _chkJoinOverwrite;
+        private TextBox _tbJoinOutput;
+        private Button _btnJoinAdd;
+        private Button _btnJoinAddCurrent;
+        private Button _btnJoinUp;
+        private Button _btnJoinDown;
+        private Button _btnJoinRemove;
+        private Button _btnJoinClear;
+        private Button _btnRunJoin;
+
         // Footer progress controls
         private ProgressBar _progressBar;
         private TextBlock _lblProgressStatus;
@@ -136,9 +193,9 @@ namespace PriexoVideoCropper.App
 
         public MainWindow(string initialVideoPath = null)
         {
-            Title = "Priexo Video Cropper";
-            Width = 1180;
-            Height = 840;
+            Title = "Priexo Video Cropper, Compressor, Trimmer and Joiner";
+            Width = 1220;
+            Height = 860;
             MinWidth = 1000;
             MinHeight = 700;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -190,14 +247,15 @@ namespace PriexoVideoCropper.App
             var titleStack = new StackPanel();
             titleStack.Children.Add(new TextBlock
             {
-                Text = "Priexo Video Cropper",
-                FontSize = 22,
+                Text = "Priexo Video Cropper, Compressor, Trimmer and Joiner",
+                FontSize = 18.5,
                 FontWeight = FontWeights.Bold,
                 Foreground = Theme.TextBrush,
-                FontFamily = new FontFamily("Segoe UI")
+                FontFamily = new FontFamily("Segoe UI"),
+                TextWrapping = TextWrapping.Wrap
             });
             titleStack.Children.Add(Theme.MakeMuted(
-                "Lossless 8K & Multi-Res Cropper (No Black Bars)  •  Lossless & VBR Compressor  •  Lossless Trim", 12));
+                "Lossless 8K & Multi-Res Cropper (No Black Bars)  •  Lossless & VBR Compressor  •  Lossless Trim  •  Exact-Resolution Joiner", 12));
             Grid.SetColumn(titleStack, 0);
             headerGrid.Children.Add(titleStack);
 
@@ -289,21 +347,31 @@ namespace PriexoVideoCropper.App
             rightGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            var tabBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
-            _tabBtnCrop = Theme.MakeButton("1. Crop (Lossless)");
-            _tabBtnCrop.Margin = new Thickness(0, 0, 8, 0);
+            var tabBar = new System.Windows.Controls.Primitives.UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 10) };
+            _tabBtnCrop = Theme.MakeButton("1. Crop");
+            _tabBtnCrop.Padding = new Thickness(6, 7, 6, 7);
+            _tabBtnCrop.Margin = new Thickness(0, 0, 4, 0);
             _tabBtnCrop.Click += (s, e) => SwitchTab(0);
 
-            _tabBtnCompress = Theme.MakeButton("2. Compress (Lossless / VBR)");
-            _tabBtnCompress.Margin = new Thickness(0, 0, 8, 0);
+            _tabBtnCompress = Theme.MakeButton("2. Compress");
+            _tabBtnCompress.Padding = new Thickness(6, 7, 6, 7);
+            _tabBtnCompress.Margin = new Thickness(2, 0, 2, 0);
             _tabBtnCompress.Click += (s, e) => SwitchTab(1);
 
-            _tabBtnTrim = Theme.MakeButton("3. Trim (Lossless)");
+            _tabBtnTrim = Theme.MakeButton("3. Trim");
+            _tabBtnTrim.Padding = new Thickness(6, 7, 6, 7);
+            _tabBtnTrim.Margin = new Thickness(2, 0, 2, 0);
             _tabBtnTrim.Click += (s, e) => SwitchTab(2);
+
+            _tabBtnJoin = Theme.MakeButton("4. Join (Lossless)");
+            _tabBtnJoin.Padding = new Thickness(6, 7, 6, 7);
+            _tabBtnJoin.Margin = new Thickness(4, 0, 0, 0);
+            _tabBtnJoin.Click += (s, e) => SwitchTab(3);
 
             tabBar.Children.Add(_tabBtnCrop);
             tabBar.Children.Add(_tabBtnCompress);
             tabBar.Children.Add(_tabBtnTrim);
+            tabBar.Children.Add(_tabBtnJoin);
             Grid.SetRow(tabBar, 0);
             rightGrid.Children.Add(tabBar);
 
@@ -316,9 +384,11 @@ namespace PriexoVideoCropper.App
             _panelCrop = BuildCropPanel();
             _panelCompress = BuildCompressPanel();
             _panelTrim = BuildTrimPanel();
+            _panelJoin = BuildJoinPanel();
             tabContentHost.Children.Add(_panelCrop);
             tabContentHost.Children.Add(_panelCompress);
             tabContentHost.Children.Add(_panelTrim);
+            tabContentHost.Children.Add(_panelJoin);
             scroll.Content = tabContentHost;
 
             Grid.SetRow(scroll, 1);
@@ -1017,6 +1087,436 @@ namespace PriexoVideoCropper.App
             return stack;
         }
 
+        private FrameworkElement BuildJoinPanel()
+        {
+            var stack = new StackPanel();
+
+            var queueStack = new StackPanel();
+            queueStack.Children.Add(Theme.MakeTitle("Lossless Video Joiner (Exact Original Resolution)", 14));
+            queueStack.Children.Add(Theme.MakeMuted(
+                "Add 2 or more videos to merge them in their exact original resolution with lossless quality. You can drag & drop multiple videos onto the window.", 11.5));
+
+            var toolRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 8) };
+            _btnJoinAdd = Theme.MakeButton("+ Add Videos...", primary: true);
+            _btnJoinAdd.Margin = new Thickness(0, 0, 6, 4);
+            _btnJoinAdd.Click += async (s, e) => await BrowseAndAddJoinVideosAsync();
+
+            _btnJoinAddCurrent = Theme.MakeButton("Add Loaded Video");
+            _btnJoinAddCurrent.Margin = new Thickness(0, 0, 6, 4);
+            _btnJoinAddCurrent.Click += (s, e) =>
+            {
+                if (_video == null)
+                {
+                    MessageBox.Show(this, "Load a video first using Browse Video...", "No Video Loaded", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+                _joinClips.Add(_video);
+                RefreshJoinListUi();
+            };
+
+            _btnJoinUp = Theme.MakeButton("Move Up");
+            _btnJoinUp.Padding = new Thickness(10, 7, 10, 7);
+            _btnJoinUp.Margin = new Thickness(0, 0, 6, 4);
+            _btnJoinUp.Click += (s, e) => MoveJoinClip(-1);
+
+            _btnJoinDown = Theme.MakeButton("Move Down");
+            _btnJoinDown.Padding = new Thickness(10, 7, 10, 7);
+            _btnJoinDown.Margin = new Thickness(0, 0, 6, 4);
+            _btnJoinDown.Click += (s, e) => MoveJoinClip(1);
+
+            _btnJoinRemove = Theme.MakeButton("Remove");
+            _btnJoinRemove.Padding = new Thickness(10, 7, 10, 7);
+            _btnJoinRemove.Margin = new Thickness(0, 0, 6, 4);
+            _btnJoinRemove.Click += (s, e) => RemoveSelectedJoinClip();
+
+            _btnJoinClear = Theme.MakeButton("Clear All", danger: true);
+            _btnJoinClear.Padding = new Thickness(10, 7, 10, 7);
+            _btnJoinClear.Margin = new Thickness(0, 0, 0, 4);
+            _btnJoinClear.Click += (s, e) =>
+            {
+                _joinClips.Clear();
+                RefreshJoinListUi();
+            };
+
+            toolRow.Children.Add(_btnJoinAdd);
+            toolRow.Children.Add(_btnJoinAddCurrent);
+            toolRow.Children.Add(_btnJoinUp);
+            toolRow.Children.Add(_btnJoinDown);
+            toolRow.Children.Add(_btnJoinRemove);
+            toolRow.Children.Add(_btnJoinClear);
+            queueStack.Children.Add(toolRow);
+
+            _lbJoinClips = new ListBox
+            {
+                ItemsSource = _joinDisplayItems,
+                DisplayMemberPath = "DisplayText",
+                Height = 165,
+                Background = Theme.SurfaceBrush,
+                Foreground = Theme.TextBrush,
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 11.8
+            };
+            queueStack.Children.Add(_lbJoinClips);
+
+            _lblJoinSummary = new TextBlock
+            {
+                Text = "Clips: 0  •  Total Duration: 00:00.000  •  Total Size: 0 B",
+                Foreground = Theme.CyanBrush,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 7, 0, 6)
+            };
+            queueStack.Children.Add(_lblJoinSummary);
+
+            _joinCompatBanner = new Border
+            {
+                Background = Theme.SurfaceBrush,
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(10, 7, 10, 7)
+            };
+            _lblJoinCompat = new TextBlock
+            {
+                Text = "Add at least 2 videos to check stream compatibility.",
+                Foreground = Theme.MutedBrush,
+                FontSize = 11.8,
+                TextWrapping = TextWrapping.Wrap
+            };
+            _joinCompatBanner.Child = _lblJoinCompat;
+            queueStack.Children.Add(_joinCompatBanner);
+
+            stack.Children.Add(Theme.MakeCard(queueStack));
+
+            var modeStack = new StackPanel();
+            modeStack.Children.Add(Theme.MakeTitle("Join Quality & Resolution Settings", 14));
+
+            _rbJoinStreamCopy = new RadioButton
+            {
+                Content = "Fast Lossless Join — Stream Copy (Zero re-encode, instant, exact original quality & resolution)",
+                IsChecked = true,
+                Foreground = Theme.TextBrush,
+                FontSize = 12.2,
+                Margin = new Thickness(0, 8, 0, 4)
+            };
+            _rbJoinTrueLossless = new RadioButton
+            {
+                Content = "True Mathematical Lossless Re-encode (PSNR: ∞, exact resolution — for mixed formats/resolutions)",
+                Foreground = Theme.TextBrush,
+                FontSize = 12.2,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            _rbJoinStreamCopy.Checked += (s, e) => UpdateJoinUiState();
+            _rbJoinTrueLossless.Checked += (s, e) => UpdateJoinUiState();
+            modeStack.Children.Add(_rbJoinStreamCopy);
+            modeStack.Children.Add(_rbJoinTrueLossless);
+
+            modeStack.Children.Add(MakeFieldLabel("Output Resolution"));
+            _cbJoinResolution = CreateResolutionComboBox();
+            SetResolutionAutoLabel(_cbJoinResolution, "Auto (Exact Source Resolution)");
+            _cbJoinResolution.SelectionChanged += (s, e) => { if (!_isUpdatingUi) UpdateJoinUiState(); };
+            modeStack.Children.Add(_cbJoinResolution);
+
+            modeStack.Children.Add(MakeFieldLabel("Encoder (for True Lossless Re-encode mode)"));
+            _cbJoinEncoder = CreateEncoderComboBox();
+            modeStack.Children.Add(_cbJoinEncoder);
+
+            _lblJoinModeHint = Theme.MakeMuted("Stream Copy preserves exact original resolution, bitrate, HDR metadata, audio, and frame data with ZERO quality loss.", 11.5);
+            _lblJoinModeHint.Margin = new Thickness(0, 6, 0, 6);
+            modeStack.Children.Add(_lblJoinModeHint);
+
+            modeStack.Children.Add(MakeFieldLabel("Output File"));
+            _tbJoinOutput = AddOutputRow(modeStack, "Save Joined Video As...", () =>
+            {
+                string p = _tbJoinOutput.Text.Trim();
+                if (!string.IsNullOrEmpty(p)) return p;
+                if (_joinClips.Count > 0) return SuggestSuffixPath(_joinClips[0].FilePath, "_joined");
+                return _video != null ? SuggestSuffixPath(_video.FilePath, "_joined") : "";
+            });
+
+            var checks = new WrapPanel { Margin = new Thickness(0, 8, 0, 10) };
+            _chkJoinVerify = Theme.MakeCheckBox("Verify PSNR / SSIM (first clip)", false);
+            _chkJoinVerify.Margin = new Thickness(0, 0, 14, 4);
+            _chkJoinOverwrite = Theme.MakeCheckBox("Overwrite if file exists", false);
+            checks.Children.Add(_chkJoinVerify);
+            checks.Children.Add(_chkJoinOverwrite);
+            modeStack.Children.Add(checks);
+
+            _btnRunJoin = Theme.MakeButton("Join Videos (Lossless)", primary: true);
+            _btnRunJoin.FontSize = 14;
+            _btnRunJoin.Padding = new Thickness(16, 10, 16, 10);
+            _btnRunJoin.Click += async (s, e) => await RunJoinAsync();
+            modeStack.Children.Add(_btnRunJoin);
+
+            stack.Children.Add(Theme.MakeCard(modeStack, margin: new Thickness(0)));
+            UpdateJoinUiState();
+            return stack;
+        }
+
+        private async Task BrowseAndAddJoinVideosAsync()
+        {
+            if (_ffmpeg == null || !_ffmpeg.IsValid)
+            {
+                MessageBox.Show(this, "FFmpeg was not found. Please configure FFmpeg in Settings first.", "Missing FFmpeg", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            var ofd = new OpenFileDialog
+            {
+                Title = "Select 2 or More Videos to Join",
+                Multiselect = true,
+                Filter = "Video Files|*.mkv;*.mp4;*.mov;*.avi;*.webm;*.m4v;*.ts;*.mts|All Files|*.*"
+            };
+            if (ofd.ShowDialog(this) == true && ofd.FileNames.Length > 0)
+            {
+                await AddJoinVideoPathsAsync(ofd.FileNames);
+            }
+        }
+
+        private async Task AddJoinVideoPathsAsync(IEnumerable<string> paths)
+        {
+            if (_ffmpeg == null || !_ffmpeg.IsValid)
+            {
+                MessageBox.Show(this, "FFmpeg was not found. Please configure FFmpeg in Settings first.", "Missing FFmpeg", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            SetBusy(true, "Inspecting video clips for joining...");
+            var errors = new List<string>();
+            int added = 0;
+
+            try
+            {
+                foreach (string p in paths)
+                {
+                    if (!File.Exists(p) || VideoProcessor.IsTempWorkingFile(p)) continue;
+                    try
+                    {
+                        VideoInfo info = await VideoProcessor.ProbeVideoAsync(_ffmpeg, p, CancellationToken.None);
+                        _joinClips.Add(info);
+                        added++;
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add(System.IO.Path.GetFileName(p) + ": " + ex.Message);
+                    }
+                }
+            }
+            finally
+            {
+                RefreshJoinListUi();
+                SetBusy(false, added > 0 ? string.Format(CultureInfo.InvariantCulture, "Added {0} video(s) to Join queue.", added) : "Ready.");
+            }
+
+            if (errors.Count > 0)
+            {
+                MessageBox.Show(this, "Some files could not be added:\n\n" + string.Join("\n", errors.ToArray()),
+                    "Joiner Import Warning", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private void MoveJoinClip(int delta)
+        {
+            int idx = _lbJoinClips.SelectedIndex;
+            if (idx < 0 || idx >= _joinClips.Count) return;
+            int target = idx + delta;
+            if (target < 0 || target >= _joinClips.Count) return;
+            VideoInfo item = _joinClips[idx];
+            _joinClips.RemoveAt(idx);
+            _joinClips.Insert(target, item);
+            RefreshJoinListUi();
+            _lbJoinClips.SelectedIndex = target;
+        }
+
+        private void RemoveSelectedJoinClip()
+        {
+            int idx = _lbJoinClips.SelectedIndex;
+            if (idx < 0 || idx >= _joinClips.Count) return;
+            _joinClips.RemoveAt(idx);
+            RefreshJoinListUi();
+            if (_joinClips.Count > 0)
+                _lbJoinClips.SelectedIndex = Math.Min(idx, _joinClips.Count - 1);
+        }
+
+        private void RefreshJoinListUi()
+        {
+            _joinDisplayItems.Clear();
+            double totalDur = 0;
+            long totalSize = 0;
+
+            for (int i = 0; i < _joinClips.Count; i++)
+            {
+                VideoInfo c = _joinClips[i];
+                totalDur += Math.Max(0, c.DurationSeconds);
+                totalSize += Math.Max(0, c.FileSizeBytes);
+                _joinDisplayItems.Add(new JoinClipItem { Index = i + 1, Info = c });
+            }
+
+            string refRes = _joinClips.Count > 0
+                ? string.Format(CultureInfo.InvariantCulture, "  •  Output Res: {0}×{1}", _joinClips[0].Width, _joinClips[0].Height)
+                : "";
+
+            _lblJoinSummary.Text = string.Format(CultureInfo.InvariantCulture,
+                "Clips: {0}  •  Total Duration: {1}  •  Total Size: {2}{3}",
+                _joinClips.Count, VideoInfo.FormatTimestamp(totalDur), VideoInfo.FormatBytes(totalSize), refRes);
+
+            if (_joinClips.Count > 0)
+            {
+                SetResolutionAutoLabel(_cbJoinResolution,
+                    string.Format(CultureInfo.InvariantCulture, "Auto ({0}×{1} — Exact Source)", _joinClips[0].Width, _joinClips[0].Height));
+                if (string.IsNullOrWhiteSpace(_tbJoinOutput.Text))
+                    _tbJoinOutput.Text = SuggestSuffixPath(_joinClips[0].FilePath, "_joined");
+            }
+            else
+            {
+                SetResolutionAutoLabel(_cbJoinResolution, "Auto (Exact Source Resolution)");
+            }
+
+            JoinCompatibilityReport compat = VideoProcessor.AnalyzeJoinCompatibility(_joinClips);
+            _lblJoinCompat.Text = compat.SummaryMessage;
+            if (_joinClips.Count < 2)
+            {
+                _lblJoinCompat.Foreground = Theme.MutedBrush;
+                _joinCompatBanner.BorderBrush = Theme.BorderBrush;
+            }
+            else if (compat.CanStreamCopy)
+            {
+                _lblJoinCompat.Foreground = Theme.SuccessBrush;
+                _joinCompatBanner.BorderBrush = Theme.SuccessBrush;
+                _rbJoinStreamCopy.IsChecked = true;
+            }
+            else
+            {
+                _lblJoinCompat.Foreground = Theme.WarningBrush;
+                _joinCompatBanner.BorderBrush = Theme.WarningBrush;
+                _rbJoinTrueLossless.IsChecked = true;
+            }
+
+            UpdateJoinUiState();
+        }
+
+        private void UpdateJoinUiState()
+        {
+            if (_rbJoinStreamCopy == null || _cbJoinResolution == null || _cbJoinEncoder == null) return;
+            bool isCopy = _rbJoinStreamCopy.IsChecked == true;
+            _cbJoinResolution.IsEnabled = !isCopy;
+            _cbJoinEncoder.IsEnabled = !isCopy;
+
+            if (isCopy)
+            {
+                _lblJoinModeHint.Text = "Stream Copy: Instant, zero re-encoding, bit-exact original quality and exact original resolution.";
+            }
+            else if (_joinClips.Count > 0)
+            {
+                int outW, outH;
+                VideoProcessor.ResolveOutputDimensions(_joinClips[0].Width, _joinClips[0].Height, GetSelectedResolution(_cbJoinResolution), out outW, out outH);
+                _lblJoinModeHint.Text = string.Format(CultureInfo.InvariantCulture,
+                    "True Mathematical Lossless (PSNR: ∞) at {0}×{1}. Mixed-resolution clips are centered with aspect ratio preserved (no distortion).",
+                    outW, outH);
+            }
+            else
+            {
+                _lblJoinModeHint.Text = "True Mathematical Lossless (PSNR: ∞) preserves exact source resolution with zero visual or compression loss.";
+            }
+        }
+
+        private async Task RunJoinAsync()
+        {
+            if (_ffmpeg == null || !_ffmpeg.IsValid)
+            {
+                MessageBox.Show(this, "FFmpeg is not configured.", "FFmpeg Missing", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+            if (_joinClips.Count < 2)
+            {
+                MessageBox.Show(this, "Please add at least 2 videos to join.", "Need More Clips", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            JoinCompatibilityReport compat = VideoProcessor.AnalyzeJoinCompatibility(_joinClips);
+            bool useStreamCopy = _rbJoinStreamCopy.IsChecked == true;
+
+            if (useStreamCopy && !compat.CanStreamCopy)
+            {
+                MessageBoxResult r = MessageBox.Show(this,
+                    "The selected videos have different properties:\n• " + string.Join("\n• ", compat.Differences.ToArray()) +
+                    "\n\nStream Copy may produce glitches or fail.\n\nClick YES to automatically switch to True Mathematical Lossless Re-encode (PSNR: ∞, exact " +
+                    _joinClips[0].Width + "×" + _joinClips[0].Height + " resolution).\nClick NO to try Stream Copy anyway.\nClick CANCEL to abort.",
+                    "Mixed Video Properties Detected", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+
+                if (r == MessageBoxResult.Cancel) return;
+                if (r == MessageBoxResult.Yes)
+                {
+                    useStreamCopy = false;
+                    _rbJoinTrueLossless.IsChecked = true;
+                }
+            }
+
+            string outPath = _tbJoinOutput.Text.Trim();
+            if (string.IsNullOrEmpty(outPath))
+            {
+                outPath = SuggestSuffixPath(_joinClips[0].FilePath, "_joined", useStreamCopy ? null : ".mkv");
+                _tbJoinOutput.Text = outPath;
+            }
+
+            var opts = new JoinJobOptions
+            {
+                Clips = new List<VideoInfo>(_joinClips),
+                Mode = useStreamCopy ? JoinMode.StreamCopy : JoinMode.TrueLosslessReencode,
+                OutputResolution = GetSelectedResolution(_cbJoinResolution),
+                Encoder = GetSelectedEncoder(_cbJoinEncoder),
+                VerifyQuality = _chkJoinVerify.IsChecked == true,
+                OutputPath = outPath,
+                Overwrite = _chkJoinOverwrite.IsChecked == true
+            };
+
+            _jobCts = new CancellationTokenSource();
+            SetBusy(true, useStreamCopy ? "Joining videos (Lossless Stream Copy)..." : "Joining videos (True Mathematical Lossless)...");
+
+            var prog = new Progress<JobProgress>(p =>
+            {
+                _progressBar.Value = p.Fraction * 100.0;
+                _lblProgressStatus.Text = p.StatusText;
+            });
+
+            JobResult res = await VideoProcessor.RunJoinJobAsync(_ffmpeg, opts, _caps, compat, prog, _jobCts.Token);
+            SetBusy(false, res.Success ? "Join completed!" : (res.Cancelled ? "Join cancelled." : "Join failed."));
+
+            if (!res.Success)
+            {
+                if (!res.Cancelled)
+                    MessageBox.Show(this, "Join failed:\n\n" + res.ErrorMessage, "Join Error", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            _lastOutputPath = res.OutputPath;
+            _btnOpenFolder.IsEnabled = true;
+            _btnPlayOutput.IsEnabled = true;
+            _progressBar.Value = 100;
+
+            string resText = res.OutputInfo != null
+                ? string.Format(CultureInfo.InvariantCulture, "{0}×{1} @ {2:0.##} fps", res.OutputInfo.Width, res.OutputInfo.Height, res.OutputInfo.Fps)
+                : string.Format(CultureInfo.InvariantCulture, "{0}×{1}", _joinClips[0].Width, _joinClips[0].Height);
+            string szText = res.OutputInfo != null
+                ? VideoInfo.FormatBytes(res.OutputInfo.FileSizeBytes)
+                : (File.Exists(res.OutputPath) ? VideoInfo.FormatBytes(new FileInfo(res.OutputPath).Length) : "?");
+            string durText = res.OutputInfo != null ? VideoInfo.FormatTimestamp(res.OutputInfo.DurationSeconds) : "?";
+            string ssimLine = string.IsNullOrEmpty(res.SsimSummary) ? "" : ("\nQuality: " + res.SsimSummary);
+
+            _lblProgressStatus.Text = string.Format(CultureInfo.InvariantCulture,
+                "Joined {0} videos ({1} • {2} • {3}) in {4:mm\\:ss}",
+                _joinClips.Count, resText, durText, szText, res.Elapsed);
+
+            MessageBox.Show(this,
+                string.Format(CultureInfo.InvariantCulture,
+                    "Video join completed successfully!\n\nSaved to:\n{0}\n\nClips Joined: {1}\nResolution: {2}\nDuration: {3}\nFile Size: {4}\nMode: {5}\nElapsed: {6:mm\\:ss}{7}",
+                    res.OutputPath, _joinClips.Count, resText, durText, szText,
+                    useStreamCopy ? "Fast Lossless Stream Copy (Bit-Exact)" : "True Mathematical Lossless (PSNR: ∞)",
+                    res.Elapsed, ssimLine),
+                "Join Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
         private TextBox AddMarginEditor(Grid parent, int col, string label)
         {
             var stack = new StackPanel { Margin = new Thickness(col > 0 ? 6 : 0, 0, 0, 0) };
@@ -1213,10 +1713,12 @@ namespace PriexoVideoCropper.App
             _panelCrop.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
             _panelCompress.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
             _panelTrim.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
+            if (_panelJoin != null) _panelJoin.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
 
             StyleTabButton(_tabBtnCrop, index == 0);
             StyleTabButton(_tabBtnCompress, index == 1);
             StyleTabButton(_tabBtnTrim, index == 2);
+            if (_tabBtnJoin != null) StyleTabButton(_tabBtnJoin, index == 3);
 
             RedrawCropOverlay();
         }
@@ -1266,10 +1768,16 @@ namespace PriexoVideoCropper.App
         {
             if (_isBusy) return;
             var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-            if (files != null && files.Length > 0 && File.Exists(files[0]))
+            if (files == null || files.Length == 0) return;
+            var existing = files.Where(f => File.Exists(f)).ToList();
+            if (existing.Count == 0) return;
+            if (existing.Count > 1 || _activeTabIndex == 3)
             {
-                await LoadVideoAsync(files[0]);
+                SwitchTab(3);
+                await AddJoinVideoPathsAsync(existing);
+                return;
             }
+            await LoadVideoAsync(existing[0]);
         }
 
         private async Task BrowseVideoAsync()
@@ -2226,6 +2734,13 @@ namespace PriexoVideoCropper.App
             _btnRunCrop.IsEnabled = !busy;
             _btnRunCompress.IsEnabled = !busy;
             _btnRunTrim.IsEnabled = !busy;
+            if (_btnRunJoin != null) _btnRunJoin.IsEnabled = !busy;
+            if (_btnJoinAdd != null) _btnJoinAdd.IsEnabled = !busy;
+            if (_btnJoinAddCurrent != null) _btnJoinAddCurrent.IsEnabled = !busy;
+            if (_btnJoinUp != null) _btnJoinUp.IsEnabled = !busy;
+            if (_btnJoinDown != null) _btnJoinDown.IsEnabled = !busy;
+            if (_btnJoinRemove != null) _btnJoinRemove.IsEnabled = !busy;
+            if (_btnJoinClear != null) _btnJoinClear.IsEnabled = !busy;
             _btnCancel.IsEnabled = busy;
             if (!busy && _progressBar.Value > 0 && statusText.Contains("completed"))
                 _progressBar.Value = 100;

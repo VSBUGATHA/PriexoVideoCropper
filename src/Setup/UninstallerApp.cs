@@ -53,6 +53,8 @@ namespace PriexoVideoCropper.Uninstall
             {
                 string desktopLnk = ShortcutHelper.DesktopShortcutPath();
                 if (File.Exists(desktopLnk)) File.Delete(desktopLnk);
+                string legacyDesktop = ShortcutHelper.LegacyDesktopShortcutPath();
+                if (File.Exists(legacyDesktop)) File.Delete(legacyDesktop);
             }
             catch { }
 
@@ -60,6 +62,8 @@ namespace PriexoVideoCropper.Uninstall
             {
                 string smDir = ShortcutHelper.StartMenuFolderPath();
                 if (Directory.Exists(smDir)) Directory.Delete(smDir, true);
+                string legacySm = ShortcutHelper.LegacyStartMenuFolderPath();
+                if (Directory.Exists(legacySm)) Directory.Delete(legacySm, true);
             }
             catch { }
 
@@ -116,8 +120,8 @@ namespace PriexoVideoCropper.Uninstall
     {
         public UninstallWindow(string installDir)
         {
-            Title = "Uninstall Priexo Video Cropper";
-            Width = 460;
+            Title = "Uninstall Priexo Video Cropper, Compressor, Trimmer and Joiner";
+            Width = 500;
             SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ResizeMode = ResizeMode.NoResize;
@@ -127,14 +131,15 @@ namespace PriexoVideoCropper.Uninstall
             var stack = new StackPanel { Margin = new Thickness(20) };
             stack.Children.Add(new TextBlock
             {
-                Text = "Uninstall Priexo Video Cropper",
-                FontSize = 18,
+                Text = "Uninstall Priexo Video Cropper, Compressor, Trimmer and Joiner",
+                FontSize = 16,
                 FontWeight = FontWeights.Bold,
+                TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 8)
             });
             stack.Children.Add(new TextBlock
             {
-                Text = "This will remove Priexo Video Cropper, its shortcuts, and bundled FFmpeg from:\n" + installDir,
+                Text = "This will remove Priexo Video Cropper, Compressor, Trimmer and Joiner, its shortcuts, and bundled FFmpeg from:\n" + installDir,
                 Foreground = new SolidColorBrush(Color.FromRgb(152, 162, 184)),
                 FontSize = 12.5,
                 TextWrapping = TextWrapping.Wrap,
@@ -165,7 +170,7 @@ namespace PriexoVideoCropper.Uninstall
             btnRemove.Click += (s, e) =>
             {
                 UninstallerProgram.PerformUninstall(installDir, chkSettings.IsChecked == true);
-                MessageBox.Show(this, "Priexo Video Cropper has been uninstalled.", "Uninstall Complete", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this, "Priexo Video Cropper, Compressor, Trimmer and Joiner has been uninstalled.", "Uninstall Complete", MessageBoxButton.OK, MessageBoxImage.Information);
                 Close();
             };
 

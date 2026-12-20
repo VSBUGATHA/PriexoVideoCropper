@@ -36,10 +36,24 @@ namespace PriexoVideoCropper.SetupCommon
         {
             return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                "Priexo Video Cropper, Compressor, Trimmer and Joiner.lnk");
+        }
+
+        public static string LegacyDesktopShortcutPath()
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 "Priexo Video Cropper.lnk");
         }
 
         public static string StartMenuFolderPath()
+        {
+            return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                "Priexo Video Cropper, Compressor, Trimmer and Joiner");
+        }
+
+        public static string LegacyStartMenuFolderPath()
         {
             return Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.Programs),
@@ -48,12 +62,12 @@ namespace PriexoVideoCropper.SetupCommon
 
         public static string StartMenuAppShortcutPath()
         {
-            return Path.Combine(StartMenuFolderPath(), "Priexo Video Cropper.lnk");
+            return Path.Combine(StartMenuFolderPath(), "Priexo Video Cropper, Compressor, Trimmer and Joiner.lnk");
         }
 
         public static string StartMenuUninstallShortcutPath()
         {
-            return Path.Combine(StartMenuFolderPath(), "Uninstall Priexo Video Cropper.lnk");
+            return Path.Combine(StartMenuFolderPath(), "Uninstall Priexo Video Cropper, Compressor, Trimmer and Joiner.lnk");
         }
     }
 }

@@ -268,6 +268,50 @@ namespace PriexoVideoCropper.Core
         public bool Overwrite { get; set; }
     }
 
+    public enum JoinMode
+    {
+        StreamCopy = 0,
+        TrueLosslessReencode = 1
+    }
+
+    public sealed class JoinJobOptions
+    {
+        public List<VideoInfo> Clips { get; set; }
+        public JoinMode Mode { get; set; }
+        public OutputResolutionPreset OutputResolution { get; set; }
+        public EncoderChoice Encoder { get; set; }
+        public bool VerifyQuality { get; set; }
+        public string OutputPath { get; set; }
+        public bool Overwrite { get; set; }
+
+        public JoinJobOptions()
+        {
+            Clips = new List<VideoInfo>();
+        }
+    }
+
+    public sealed class JoinCompatibilityReport
+    {
+        public bool CanStreamCopy { get; set; }
+        public int ReferenceWidth { get; set; }
+        public int ReferenceHeight { get; set; }
+        public double ReferenceFps { get; set; }
+        public bool HasMixedResolutions { get; set; }
+        public bool HasMixedCodecs { get; set; }
+        public bool HasMixedFps { get; set; }
+        public bool HasMixedPixelFormats { get; set; }
+        public bool HasMixedAudio { get; set; }
+        public bool AnyHasAudio { get; set; }
+        public bool AllHaveAudio { get; set; }
+        public string SummaryMessage { get; set; }
+        public List<string> Differences { get; set; }
+
+        public JoinCompatibilityReport()
+        {
+            Differences = new List<string>();
+        }
+    }
+
     public sealed class JobProgress
     {
         public double Fraction { get; set; }

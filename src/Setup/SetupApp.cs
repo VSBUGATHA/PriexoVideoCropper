@@ -16,8 +16,9 @@ namespace PriexoVideoCropper.Setup
 {
     public static class SetupProgram
     {
-        public const string AppName = "Priexo Video Cropper";
-        public const string AppVersion = "1.0.0";
+        public const string AppName = "Priexo Video Cropper, Compressor, Trimmer and Joiner";
+        public const string InstallFolderName = "Priexo Video Cropper";
+        public const string AppVersion = "1.1.0";
         public const string Publisher = "Priexo";
         public const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\PriexoVideoCropper";
         public const string PayloadResourceName = "PriexoVideoCropper.Setup.payload.zip";
@@ -46,7 +47,7 @@ namespace PriexoVideoCropper.Setup
 
             string defaultDir = !string.IsNullOrWhiteSpace(customDir)
                 ? customDir
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", AppName);
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", InstallFolderName);
 
             if (silent)
             {
@@ -134,13 +135,23 @@ namespace PriexoVideoCropper.Setup
             string uninstallPath = Path.Combine(installDir, "Uninstall.exe");
 
             if (progress != null) progress(90, "Creating shortcuts...");
+            // Clean up legacy shortcuts when upgrading from v1.0.0
+            try
+            {
+                string legacyDesktop = ShortcutHelper.LegacyDesktopShortcutPath();
+                if (File.Exists(legacyDesktop)) File.Delete(legacyDesktop);
+                string legacySm = ShortcutHelper.LegacyStartMenuFolderPath();
+                if (Directory.Exists(legacySm)) Directory.Delete(legacySm, true);
+            }
+            catch { }
+
             if (createDesktop)
             {
                 ShortcutHelper.CreateShortcut(
                     ShortcutHelper.DesktopShortcutPath(),
                     exePath,
                     iconPath,
-                    "Priexo Video Cropper — Crop, Compress & Trim 8K Videos");
+                    AppName + " — Crop, Compress, Trim & Lossless Join");
             }
             if (createStartMenu)
             {
@@ -148,14 +159,14 @@ namespace PriexoVideoCropper.Setup
                     ShortcutHelper.StartMenuAppShortcutPath(),
                     exePath,
                     iconPath,
-                    "Priexo Video Cropper");
+                    AppName);
                 if (File.Exists(uninstallPath))
                 {
                     ShortcutHelper.CreateShortcut(
                         ShortcutHelper.StartMenuUninstallShortcutPath(),
                         uninstallPath,
                         iconPath,
-                        "Uninstall Priexo Video Cropper");
+                        "Uninstall " + AppName);
                 }
             }
 
@@ -229,8 +240,8 @@ namespace PriexoVideoCropper.Setup
 
         public SetupWindow(string defaultDir)
         {
-            Title = "Priexo Video Cropper Setup";
-            Width = 580;
+            Title = SetupProgram.AppName + " Setup";
+            Width = 620;
             SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ResizeMode = ResizeMode.NoResize;
@@ -241,14 +252,15 @@ namespace PriexoVideoCropper.Setup
 
             root.Children.Add(new TextBlock
             {
-                Text = "Priexo Video Cropper Setup",
-                FontSize = 21,
+                Text = SetupProgram.AppName,
+                FontSize = 19,
                 FontWeight = FontWeights.Bold,
-                Foreground = Text
+                Foreground = Text,
+                TextWrapping = TextWrapping.Wrap
             });
             root.Children.Add(new TextBlock
             {
-                Text = "Version 1.0.0  •  Includes bundled FFmpeg 9.0.2 & Uninstaller",
+                Text = "Setup  •  Version " + SetupProgram.AppVersion + "  •  Includes bundled FFmpeg 9.0.2 & Uninstaller",
                 FontSize = 12,
                 Foreground = Cyan,
                 Margin = new Thickness(0, 3, 0, 14)
@@ -265,7 +277,7 @@ namespace PriexoVideoCropper.Setup
                 Margin = new Thickness(0, 0, 0, 14),
                 Child = new TextBlock
                 {
-                    Text = "• Overlay-resistant top/bottom black bar detection & lossless cropping (PSNR: ∞, up to 8K)\n• Post-crop prompt with True Lossless (PSNR: ∞) or Visually Lossless 24 Mbps 8K VBR compression\n• Integrated lossless stream-copy & frame-exact lossless video trimmer",
+                    Text = "• Overlay-resistant top/bottom black bar detection & lossless cropping (PSNR: ∞, up to 8K)\n• Post-crop prompt with True Lossless (PSNR: ∞) or Visually Lossless 24 Mbps 8K VBR compression\n• Integrated lossless stream-copy & frame-exact lossless video trimmer\n• Exact-resolution Lossless Video Joiner (Stream Copy & True Lossless Re-encode for mixed clips)",
                     Foreground = Muted,
                     FontSize = 12.5,
                     TextWrapping = TextWrapping.Wrap
@@ -307,14 +319,14 @@ namespace PriexoVideoCropper.Setup
             {
                 var dlg = new System.Windows.Forms.FolderBrowserDialog
                 {
-                    Description = "Choose installation folder for Priexo Video Cropper",
+                    Description = "Choose installation folder for " + SetupProgram.AppName,
                     SelectedPath = _tbDir.Text
                 };
                 if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                 {
                     string picked = dlg.SelectedPath;
-                    if (!picked.EndsWith(SetupProgram.AppName, StringComparison.OrdinalIgnoreCase))
-                        picked = Path.Combine(picked, SetupProgram.AppName);
+                    if (!picked.EndsWith(SetupProgram.InstallFolderName, StringComparison.OrdinalIgnoreCase))
+                        picked = Path.Combine(picked, SetupProgram.InstallFolderName);
                     _tbDir.Text = picked;
                 }
             };
@@ -353,7 +365,7 @@ namespace PriexoVideoCropper.Setup
             };
             root.Children.Add(_lblStatus);
 
-            _chkLaunch = MakeChk("Launch Priexo Video Cropper when finished", true);
+            _chkLaunch = MakeChk("Launch " + SetupProgram.AppName + " when finished", true);
             _chkLaunch.Visibility = Visibility.Collapsed;
             _chkLaunch.Margin = new Thickness(0, 0, 0, 10);
             root.Children.Add(_chkLaunch);
@@ -446,7 +458,7 @@ namespace PriexoVideoCropper.Setup
                 _installed = true;
                 _installedExe = Path.Combine(dir, "PriexoVideoCropper.exe");
                 _lblStatus.Foreground = Success;
-                _lblStatus.Text = "Priexo Video Cropper installed successfully!";
+                _lblStatus.Text = SetupProgram.AppName + " installed successfully!";
                 _chkLaunch.Visibility = Visibility.Visible;
                 _btnInstall.Content = "Finish";
                 _btnInstall.IsEnabled = true;

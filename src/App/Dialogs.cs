@@ -125,7 +125,7 @@ namespace PriexoVideoCropper.App
             var dlg = new Window
             {
                 Owner = owner,
-                Title = "Priexo Video Cropper — FFmpeg Settings",
+                Title = "Priexo Video Cropper, Compressor, Trimmer and Joiner — FFmpeg Settings",
                 Width = 560,
                 SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,

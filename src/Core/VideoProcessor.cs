@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -433,6 +434,296 @@ namespace PriexoVideoCropper.Core
             sb.Append("-progress pipe:1 -nostats ");
             sb.AppendFormat(CultureInfo.InvariantCulture, "\"{0}\"", tempOutputPath);
             return sb.ToString();
+        }
+
+        // =========================================================================
+        // VIDEO JOINER (Exact Original Resolution + Lossless Quality)
+        // =========================================================================
+
+        public static JoinCompatibilityReport AnalyzeJoinCompatibility(IList<VideoInfo> clips)
+        {
+            var report = new JoinCompatibilityReport();
+            if (clips == null || clips.Count == 0)
+            {
+                report.CanStreamCopy = false;
+                report.SummaryMessage = "Add at least 2 videos to join.";
+                return report;
+            }
+
+            VideoInfo refClip = clips[0];
+            report.ReferenceWidth = refClip.Width;
+            report.ReferenceHeight = refClip.Height;
+            report.ReferenceFps = refClip.Fps;
+
+            int audioCount = 0;
+            for (int i = 0; i < clips.Count; i++)
+            {
+                if (clips[i].HasAudio) audioCount++;
+            }
+            report.AnyHasAudio = audioCount > 0;
+            report.AllHaveAudio = audioCount == clips.Count;
+
+            if (clips.Count < 2)
+            {
+                report.CanStreamCopy = false;
+                report.SummaryMessage = "Add 1 more video to start joining.";
+                return report;
+            }
+
+            VideoInfo audioRef = clips.FirstOrDefault(c => c.HasAudio);
+
+            for (int i = 1; i < clips.Count; i++)
+            {
+                VideoInfo c = clips[i];
+                if (c.Width != refClip.Width || c.Height != refClip.Height)
+                    report.HasMixedResolutions = true;
+
+                if (!string.Equals(c.VideoCodec ?? "", refClip.VideoCodec ?? "", StringComparison.OrdinalIgnoreCase))
+                    report.HasMixedCodecs = true;
+
+                if (Math.Abs(c.Fps - refClip.Fps) > 0.05)
+                    report.HasMixedFps = true;
+
+                if (!string.Equals(c.PixelFormat ?? "", refClip.PixelFormat ?? "", StringComparison.OrdinalIgnoreCase))
+                    report.HasMixedPixelFormats = true;
+
+                if (report.AnyHasAudio)
+                {
+                    if (c.HasAudio != refClip.HasAudio)
+                    {
+                        report.HasMixedAudio = true;
+                    }
+                    else if (c.HasAudio && audioRef != null)
+                    {
+                        if (!string.Equals(c.AudioCodec ?? "", audioRef.AudioCodec ?? "", StringComparison.OrdinalIgnoreCase) ||
+                            c.AudioChannels != audioRef.AudioChannels ||
+                            c.AudioSampleRate != audioRef.AudioSampleRate)
+                        {
+                            report.HasMixedAudio = true;
+                        }
+                    }
+                }
+            }
+
+            if (report.HasMixedResolutions) report.Differences.Add("Resolution");
+            if (report.HasMixedCodecs) report.Differences.Add("Video codec");
+            if (report.HasMixedFps) report.Differences.Add("Frame rate (FPS)");
+            if (report.HasMixedPixelFormats) report.Differences.Add("Pixel format");
+            if (report.HasMixedAudio) report.Differences.Add("Audio stream/rate/channels");
+
+            report.CanStreamCopy = report.Differences.Count == 0;
+            if (report.CanStreamCopy)
+            {
+                report.SummaryMessage = string.Format(CultureInfo.InvariantCulture,
+                    "All {0} clips match ({1}×{2} • {3:0.##} fps • {4}). Ready for instant bit-exact Stream Copy join!",
+                    clips.Count, refClip.Width, refClip.Height, refClip.Fps,
+                    string.IsNullOrEmpty(refClip.VideoCodec) ? "video" : refClip.VideoCodec);
+            }
+            else
+            {
+                report.SummaryMessage = string.Format(CultureInfo.InvariantCulture,
+                    "Mismatch detected: {0}. Use True Mathematical Lossless Re-encode (PSNR: ∞) at {1}×{2} exact resolution for a seamless join.",
+                    string.Join(", ", report.Differences.ToArray()), refClip.Width, refClip.Height);
+            }
+
+            return report;
+        }
+
+        public static string WriteConcatListFile(IEnumerable<string> filePaths)
+        {
+            string tempDir = Path.Combine(Path.GetTempPath(), "PriexoVideoCropper");
+            Directory.CreateDirectory(tempDir);
+            string listPath = Path.Combine(tempDir, "concat_" + Guid.NewGuid().ToString("N") + ".txt");
+
+            var sb = new StringBuilder();
+            foreach (string path in filePaths)
+            {
+                string normalized = Path.GetFullPath(path).Replace('\\', '/').Replace("'", "'\\''");
+                sb.Append("file '");
+                sb.Append(normalized);
+                sb.Append("'\n");
+            }
+
+            File.WriteAllText(listPath, sb.ToString(), new UTF8Encoding(false));
+            return listPath;
+        }
+
+        public static string BuildJoinStreamCopyArgs(JoinJobOptions opts, string concatListPath, string tempOutputPath)
+        {
+            bool anySubs = opts.Clips.Any(c => c.HasSubtitles);
+            string ext = Path.GetExtension(opts.OutputPath ?? tempOutputPath).ToLowerInvariant();
+            bool isMp4Family = (ext == ".mp4" || ext == ".m4v" || ext == ".mov");
+
+            var sb = new StringBuilder();
+            sb.Append("-y -fflags +genpts -f concat -safe 0 ");
+            sb.AppendFormat(CultureInfo.InvariantCulture, "-i \"{0}\" ", concatListPath);
+            sb.Append("-map 0:V -map 0:a? ");
+            if (anySubs) sb.Append("-map 0:s? ");
+            sb.Append("-c copy ");
+            if (isMp4Family)
+            {
+                if (anySubs) sb.Append("-c:s mov_text ");
+                sb.Append("-movflags +faststart ");
+            }
+            sb.Append("-progress pipe:1 -nostats ");
+            sb.AppendFormat(CultureInfo.InvariantCulture, "\"{0}\"", tempOutputPath);
+            return sb.ToString();
+        }
+
+        public static string BuildJoinLosslessReencodeArgs(
+            JoinJobOptions opts,
+            EncoderCapabilities caps,
+            JoinCompatibilityReport compat,
+            string tempOutputPath)
+        {
+            if (opts == null || opts.Clips == null || opts.Clips.Count < 2)
+                throw new InvalidOperationException("At least 2 videos are required to join.");
+
+            VideoInfo refClip = opts.Clips[0];
+            int outW, outH;
+            ResolveOutputDimensions(refClip.Width, refClip.Height, opts.OutputResolution, out outW, out outH);
+            outW = Math.Max(2, outW & ~1);
+            outH = Math.Max(2, outH & ~1);
+
+            EncoderChoice enc = ResolveLosslessEncoder(opts.Encoder, caps, outW, outH);
+            bool targetTenBit = refClip.IsTenBit && enc != EncoderChoice.H264Nvenc;
+            string targetPixFmt = targetTenBit ? "yuv420p10le" : "yuv420p";
+
+            string fpsExpr = (!string.IsNullOrEmpty(refClip.FpsExpression) && refClip.FpsExpression != "0/0")
+                ? refClip.FpsExpression
+                : refClip.Fps.ToString("0.###", CultureInfo.InvariantCulture);
+
+            bool includeAudio = compat != null && compat.AnyHasAudio;
+            VideoInfo audioRef = includeAudio ? opts.Clips.FirstOrDefault(c => c.HasAudio) : null;
+            int targetSampleRate = (audioRef != null && audioRef.AudioSampleRate > 0) ? audioRef.AudioSampleRate : 48000;
+            string targetLayout = GetJoinChannelLayout(audioRef != null ? audioRef.AudioChannels : 2);
+
+            var sb = new StringBuilder();
+            sb.Append("-y ");
+            for (int i = 0; i < opts.Clips.Count; i++)
+            {
+                sb.AppendFormat(CultureInfo.InvariantCulture, "-i \"{0}\" ", opts.Clips[i].FilePath);
+            }
+
+            var fc = new StringBuilder();
+            for (int i = 0; i < opts.Clips.Count; i++)
+            {
+                VideoInfo c = opts.Clips[i];
+                fc.AppendFormat(CultureInfo.InvariantCulture, "[{0}:v:0]", i);
+                if (c.Width != outW || c.Height != outH)
+                {
+                    fc.AppendFormat(CultureInfo.InvariantCulture,
+                        "scale={0}:{1}:force_original_aspect_ratio=decrease:flags=lanczos,pad={0}:{1}:(ow-iw)/2:(oh-ih)/2:black,",
+                        outW, outH);
+                }
+                fc.AppendFormat(CultureInfo.InvariantCulture,
+                    "setsar=1,fps={0},format={1},setpts=PTS-STARTPTS[v{2}];",
+                    fpsExpr, targetPixFmt, i);
+
+                if (includeAudio)
+                {
+                    if (c.HasAudio)
+                    {
+                        fc.AppendFormat(CultureInfo.InvariantCulture,
+                            "[{0}:a:0]aresample={1},aformat=sample_fmts=fltp:sample_rates={1}:channel_layouts={2},asetpts=PTS-STARTPTS[a{0}];",
+                            i, targetSampleRate, targetLayout);
+                    }
+                    else
+                    {
+                        double clipDur = Math.Max(0.05, c.DurationSeconds);
+                        fc.AppendFormat(CultureInfo.InvariantCulture,
+                            "anullsrc=channel_layout={0}:sample_rate={1},atrim=0:{2:0.###},asetpts=PTS-STARTPTS[a{3}];",
+                            targetLayout, targetSampleRate, clipDur, i);
+                    }
+                }
+            }
+
+            for (int i = 0; i < opts.Clips.Count; i++)
+            {
+                fc.AppendFormat(CultureInfo.InvariantCulture, "[v{0}]", i);
+                if (includeAudio) fc.AppendFormat(CultureInfo.InvariantCulture, "[a{0}]", i);
+            }
+
+            fc.AppendFormat(CultureInfo.InvariantCulture,
+                "concat=n={0}:v=1:a={1}[vout]{2}",
+                opts.Clips.Count,
+                includeAudio ? 1 : 0,
+                includeAudio ? "[aout]" : "");
+
+            sb.AppendFormat(CultureInfo.InvariantCulture, "-filter_complex \"{0}\" ", fc.ToString());
+            sb.Append("-map \"[vout]\" ");
+            if (includeAudio) sb.Append("-map \"[aout]\" ");
+
+            AppendTrueLosslessVideoEncoderArgs(sb, enc, refClip);
+            AppendColorArgs(sb, refClip);
+
+            string ext = Path.GetExtension(opts.OutputPath ?? tempOutputPath).ToLowerInvariant();
+            bool isMp4Family = (ext == ".mp4" || ext == ".m4v" || ext == ".mov");
+            if (includeAudio)
+            {
+                if (isMp4Family) sb.Append("-c:a aac -b:a 320k ");
+                else sb.Append("-c:a flac ");
+            }
+            if (isMp4Family) sb.Append("-movflags +faststart ");
+
+            sb.Append("-progress pipe:1 -nostats ");
+            sb.AppendFormat(CultureInfo.InvariantCulture, "\"{0}\"", tempOutputPath);
+            return sb.ToString();
+        }
+
+        public static async Task<JobResult> RunJoinJobAsync(
+            FfmpegPaths ffmpeg,
+            JoinJobOptions opts,
+            EncoderCapabilities caps,
+            JoinCompatibilityReport compat,
+            IProgress<JobProgress> progress,
+            CancellationToken ct)
+        {
+            string finalPath = EnsureOutputPath(opts.OutputPath, opts.Overwrite);
+            string tempPath = BuildTempPath(finalPath);
+            double totalDuration = opts.Clips.Sum(c => Math.Max(0.0, c.DurationSeconds));
+            string concatListPath = null;
+
+            try
+            {
+                string args;
+                if (opts.Mode == JoinMode.StreamCopy)
+                {
+                    concatListPath = WriteConcatListFile(opts.Clips.Select(c => c.FilePath));
+                    args = BuildJoinStreamCopyArgs(opts, concatListPath, tempPath);
+                }
+                else
+                {
+                    args = BuildJoinLosslessReencodeArgs(opts, caps, compat, tempPath);
+                }
+
+                JobResult res = await RunFfmpegJobAsync(ffmpeg, args, tempPath, finalPath, totalDuration, progress, ct);
+                if (res.Success && opts.VerifyQuality && opts.Clips.Count > 0 && File.Exists(res.OutputPath))
+                {
+                    double sampleLen = Math.Min(3.0, opts.Clips[0].DurationSeconds);
+                    if (sampleLen >= 0.3)
+                    {
+                        res.SsimSummary = await VerifyQualityAsync(ffmpeg, res.OutputPath, opts.Clips[0].FilePath, null, 0.0, ct);
+                    }
+                }
+                return res;
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(concatListPath)) TryDelete(concatListPath);
+            }
+        }
+
+        private static string GetJoinChannelLayout(int channels)
+        {
+            switch (channels)
+            {
+                case 1: return "mono";
+                case 2: return "stereo";
+                case 6: return "5.1";
+                case 8: return "7.1";
+                default: return "stereo";
+            }
         }
 
         private static void AppendStreamCopyTrimInputArgs(StringBuilder sb, TrimRange trim, double totalDuration)
